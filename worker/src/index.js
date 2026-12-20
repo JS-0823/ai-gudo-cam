@@ -1,5 +1,5 @@
 // AI 구도캠 분석 서버 (Cloudflare Worker)
-//  - mode "coach" : 촬영 전 미리보기 화면 → 움직일 방향 하나(큰 화살표), 쉬운 한 줄 안내, 추천 구도, 색감 한 줄
+//  - mode "coach" : 촬영 전 미리보기 화면 → 구도선 · 피사체 배치(지금→목표) · 줌 영역 · 한 줄 조언
 //  - mode "review": 찍은 사진 → 점수, 감지된 구도, 좋은 점 / 개선점
 // Anthropic API 키(ANTHROPIC_API_KEY)는 Worker Secret 에만 있고, 앱(브라우저)에는 절대 내려가지 않아요.
 import Anthropic from '@anthropic-ai/sdk';
@@ -15,29 +15,32 @@ const PATTERNS = {
 const PATTERN_ENUM = Object.keys(PATTERNS);
 const PATTERN_LIST = Object.entries(PATTERNS).map(([id, name]) => `${id}=${name}`).join(', ');
 
-// 촬영 화면 코치: 빨리 오도록 짧은 답만 받아요 (앱이 move 를 큰 화살표로 보여줌)
+// 촬영 화면 자동 가이드: 구도선 · 피사체 배치 · 줌 · 한 줄 조언을 한 번에 (짧게 받아서 빠르게)
 const MOVES = ['ok', 'left', 'right', 'up', 'down', 'closer', 'back', 'lower', 'higher'];
+const PT = { type: 'object', additionalProperties: false, required: ['x', 'y'], properties: { x: { type: 'integer' }, y: { type: 'integer' } } };
 const COACH_SCHEMA = {
   type: 'object', additionalProperties: false,
-  required: ['move', 'say', 'pattern', 'score', 'why', 'color', 'has_subject', 'subject', 'target'],
+  required: ['scene', 'pattern', 'pattern_reason', 'score', 'has_subject', 'subject', 'target', 'zoom', 'move', 'headline', 'tip'],
   properties: {
-    has_subject: { type: 'boolean', description: '위치를 옮겨야 할 뚜렷한 주인공(사람, 사물, 건물, 해 등)이 있으면 true' },
+    scene: { type: 'string', description: '장면 이름, 10자 이내 (예: 해변 풍경, 카페 인물)' },
+    pattern: { type: 'string', enum: PATTERN_ENUM, description: '이 장면에 가장 어울리는 구도' },
+    pattern_reason: { type: 'string', description: '그 구도를 고른 이유, 40자 이내' },
+    score: { type: 'integer', description: '지금 화면 그대로 찍었을 때의 점수 0-100' },
+    has_subject: { type: 'boolean', description: '자리를 옮겨야 할 뚜렷한 주인공(사람, 사물, 건물, 해 등)이 있으면 true' },
     subject: {
       type: 'object', additionalProperties: false, required: ['label', 'x', 'y'],
-      description: '주인공의 지금 중심 위치 (이미지 픽셀, 왼쪽 위 0,0). 없으면 화면 중앙',
+      description: '주인공의 지금 중심 (이미지 픽셀, 왼쪽 위 0,0). 없으면 화면 중앙',
       properties: { label: { type: 'string', description: '6자 이내 (예: 사람, 등대)' }, x: { type: 'integer' }, y: { type: 'integer' } },
     },
-    target: {
-      type: 'object', additionalProperties: false, required: ['x', 'y'],
-      description: '추천 구도에 맞추려면 주인공 중심이 화면에서 있어야 할 위치 (이미지 픽셀). 삼분할이면 교차점 등. 이미 좋으면 subject 와 같게',
-      properties: { x: { type: 'integer' }, y: { type: 'integer' } },
+    target: { ...PT, description: '추천 구도에서 주인공 중심이 가야 할 자리 (지금 화면 기준 픽셀). 삼분할이면 교차점 등. 이미 좋으면 subject 와 같게' },
+    zoom: {
+      type: 'object', additionalProperties: false, required: ['action', 'x', 'y', 'w', 'h'],
+      description: '줌 가이드. in=지금 화면 안의 x,y,w,h 영역(이미지와 같은 가로세로 비율)만 담기도록 확대, out=더 넓게(초광각·뒤로), keep=그대로. in 이 아니면 x,y,w,h 는 0',
+      properties: { action: { type: 'string', enum: ['in', 'out', 'keep'] }, x: { type: 'integer' }, y: { type: 'integer' }, w: { type: 'integer' }, h: { type: 'integer' } },
     },
-    move: { type: 'string', enum: MOVES, description: '지금 가장 먼저 할 움직임 하나. ok=이대로 찍으면 됨, left/right/up/down=폰(화면)을 그 방향으로 돌리거나 옮기기, closer=다가가기, back=물러나기, lower=낮게 앉아서, higher=높이 들고' },
-    say: { type: 'string', description: '그 움직임을 아주 쉬운 말로, 15자 이내 (예: 폰을 왼쪽으로 조금, 한 걸음 다가가요, 지금 찍으세요!)' },
-    pattern: { type: 'string', enum: PATTERN_ENUM, description: '이 장면에 가장 어울리는 구도' },
-    score: { type: 'integer', description: '지금 화면 그대로 찍었을 때의 점수 0-100' },
-    why: { type: 'string', description: '왜 그렇게 움직이면 좋은지 한 문장, 40자 이내' },
-    color: { type: 'string', description: '색감·밝기 조언 한 문장, 40자 이내 (괜찮으면 "색감 좋아요")' },
+    move: { type: 'string', enum: MOVES, description: '주인공 배치 말고 몸으로 할 움직임. ok=없음, closer/back=다가가기/물러나기, lower/higher=낮게/높게, left/right/up/down=주인공이 없을 때 폰 방향' },
+    headline: { type: 'string', description: '지금 가장 중요한 행동 한 줄, 16자 이내, 아주 쉬운 말 (예: 무릎을 굽혀 낮게, 지금 찍으세요)' },
+    tip: { type: 'string', description: '빛·색감·노출에 대한 전문가 조언 한 문장, 36자 이내, 아이폰에서 바로 할 수 있는 방법으로' },
   },
 };
 
@@ -56,11 +59,13 @@ const COMMON = `당신은 스마트폰 사진 촬영을 코치하는 전문 사�
 구도는 다음 목록에서만 고르세요: ${PATTERN_LIST}.`;
 
 const coachPrompt = (w, h) => `${COMMON}
-이미지는 사용자가 아이폰 카메라로 지금 보고 있는 미리보기 화면(${w}x${h})이며, 아직 촬영 전입니다.
-사진을 잘 모르는 사람도 바로 따라 할 수 있게, 가장 효과가 큰 움직임 딱 하나만 골라 주세요.
-주인공이 있으면 subject(지금 중심)와 target(구도상 가야 할 중심)을 정확한 픽셀로 주세요. 앱이 주인공을 따라가며 목표 지점까지 안내해요.
-폰 방향 주의: 폰을 왼쪽으로 돌리면 화면 속 주인공은 오른쪽으로 움직여요.
-이미 충분히 좋으면 move 를 ok 로 하세요. 모든 글은 짧게.`;
+이미지는 사용자가 아이폰 카메라로 지금 보고 있는 미리보기 화면(${w}x${h} 픽셀)이며, 아직 촬영 전입니다.
+당신은 촬영 현장 옆에 서 있는 사진작가처럼 네 가지를 동시에 안내합니다.
+1) 구도: 장면에 가장 어울리는 구도 하나.
+2) 피사체 배치: 주인공이 있으면 subject(지금 중심)와 target(그 구도에서 가야 할 중심)을 정확한 픽셀로. 앱이 주인공을 실시간으로 따라가며 target 까지 안내해요.
+3) 줌: 불필요한 배경이 많으면 in 과 담아야 할 영역, 주인공이나 풍경이 잘리면 out, 아니면 keep.
+4) 조언: headline 은 지금 가장 효과 큰 행동 하나, tip 은 빛·색감 조언 하나.
+폰 방향 주의: 폰을 왼쪽으로 돌리면 화면 속 주인공은 오른쪽으로 움직여요. 모든 글은 짧고 쉬운 존댓말로.`;
 
 const reviewPrompt = (w, h) => `${COMMON}
 이미지는 사용자가 아이폰으로 방금 찍은 사진(${w}x${h})입니다. 포트폴리오에 넣기 전에 평가해 주세요.
@@ -162,10 +167,15 @@ function costUsd(u = {}) {
 // 픽셀 좌표 → 0~1 비율 (앱 화면 크기와 무관하게)
 function normalizePoints(r, w, h) {
   const c = v => Math.min(1, Math.max(0, Number(v) || 0));
-  const s = r.subject || {}, t = r.target || {};
+  const s = r.subject || {}, t = r.target || {}, z = r.zoom || {};
   r.subject = { label: String(s.label || '').slice(0, 12), x: c(s.x / w), y: c(s.y / h) };
   r.target = { x: c(t.x / w), y: c(t.y / h) };
   r.has_subject = Boolean(r.has_subject);
+  const zx = c(z.x / w), zy = c(z.y / h);
+  const zw = Math.min(1 - zx, c(z.w / w)), zh = Math.min(1 - zy, c(z.h / h));
+  // 화면의 85% 이상을 담으면 사실상 확대할 필요 없음
+  const zin = z.action === 'in' && zw > 0.1 && zh > 0.1 && Math.max(zw, zh) < 0.85;
+  r.zoom = { action: zin ? 'in' : z.action === 'out' ? 'out' : 'keep', x: zx, y: zy, w: zw, h: zh, factor: zin ? Number((1 / Math.max(zw, zh)).toFixed(1)) : 1 };
 }
 
 // 비밀번호 비교 (길이·내용으로 시간 차이가 덜 나게)

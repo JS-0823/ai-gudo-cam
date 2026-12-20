@@ -12,6 +12,8 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -19,7 +21,7 @@
   <section id="start-screen">
     <img src="icons/icon.svg" alt="" class="start-logo" />
     <h1>AI 구도캠</h1>
-    <p>14가지 구도 가이드와 AI 코치가<br />찍기 전에 더 좋은 구도를 알려드려요</p>
+    <p>카메라를 켜면 AI가 구도, 주인공 자리,<br />줌, 빛까지 바로 알려줘요</p>
     <button id="start-btn" class="btn-mint">카메라 시작</button>
     <p class="hint" id="start-hint"></p>
   </section>
@@ -27,11 +29,15 @@
   <!-- 카메라 화면 -->
   <main id="camera-screen" hidden>
     <header id="topbar">
-      <button id="pattern-btn" class="pill pattern-pill"><span class="muted">구도</span> <b id="pattern-name">삼분할</b> <span id="pattern-ai" class="ai-tag" hidden>AI</span> ▾</button>
+      <button id="pattern-btn" class="chip-btn" aria-label="구도 바꾸기">
+        <span id="pattern-name">삼분할</span><span id="pattern-ai" hidden>AI 추천</span>
+      </button>
       <div class="top-right">
-        <button id="motion-btn" class="pill" hidden>수평계</button>
-        <button id="live-btn" class="pill" aria-pressed="false">LIVE</button>
-        <button id="settings-btn" class="pill icon" aria-label="설정">⚙︎<i id="credit-dot" hidden></i></button>
+        <button id="motion-btn" class="chip-btn" hidden>수평계 켜기</button>
+        <button id="settings-btn" class="icon-btn" aria-label="설정">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>
+          <i id="credit-dot" hidden></i>
+        </button>
       </div>
     </header>
 
@@ -39,33 +45,34 @@
       <div id="viewfinder">
         <video id="video" playsinline muted autoplay></video>
         <svg id="grid" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <div id="zoomframe" hidden><i></i><i></i><i></i><i></i><button id="zoom-tag"></button></div>
         <div id="aim" hidden aria-hidden="true">
           <svg viewBox="0 0 100 100" preserveAspectRatio="none"><line id="aim-line" /></svg>
           <div id="aim-ring"></div>
           <div id="aim-dot" hidden><span id="aim-label"></span></div>
         </div>
-        <div id="move" hidden aria-hidden="true"><span id="move-icon"></span></div>
         <div id="level" hidden>
           <div id="level-ref"></div>
           <div id="level-line"></div>
           <span id="level-text">0°</span>
         </div>
-        <button id="coach" hidden>
-          <span id="coach-score">--</span>
-          <span class="coach-main"><b id="coach-text"></b><small id="coach-sub"></small></span>
-          <span class="coach-more">›</span>
-        </button>
         <div id="pattern-tip" hidden></div>
-        <div id="lens" hidden></div>
         <div id="zoom-level" hidden></div>
+        <button id="advice" hidden>
+          <span id="adv-glyph" aria-hidden="true"></span>
+          <span class="adv-text"><b id="adv-head"></b><small id="adv-tip"></small></span>
+          <span id="adv-ring" aria-label="지금 점수"><b id="adv-score-n">--</b></span>
+        </button>
         <div id="flash"></div>
       </div>
     </div>
 
+    <div id="lens" hidden></div>
+
     <footer id="controls">
-      <button id="thumb-btn" class="round" aria-label="포트폴리오"><img id="thumb" alt="" /><span id="thumb-empty">▦</span></button>
+      <button id="thumb-btn" class="round" aria-label="포트폴리오"><img id="thumb" alt="" /><span id="thumb-empty"></span></button>
       <button id="shutter" aria-label="촬영"><span></span></button>
-      <button id="ai-btn" class="round ai" aria-label="AI 분석">AI<small>코치</small></button>
+      <button id="ai-btn" class="round" aria-pressed="true" aria-label="AI 가이드 켜기/끄기"><span class="ai-led"></span>AI</button>
     </footer>
   </main>
 
@@ -105,8 +112,9 @@
   <!-- AI 코치 상세 -->
   <div id="ai-sheet" class="sheet" hidden>
     <div class="sheet-card tall">
-      <div class="sheet-head"><h2>AI 코치</h2><button class="close" data-close="ai-sheet" aria-label="닫기">✕</button></div>
+      <div class="sheet-head"><h2>지금 장면</h2><button class="close" data-close="ai-sheet" aria-label="닫기">✕</button></div>
       <div id="ai-body"></div>
+      <div class="sheet-actions"><button id="ai-again" class="btn-ghost">지금 다시 보기</button></div>
     </div>
   </div>
 
@@ -127,8 +135,8 @@
         <input id="set-credit" type="number" inputmode="decimal" step="0.01" min="0" placeholder="예: 5" />
       </label>
       <p id="credit-status" class="note"></p>
-      <p class="note">API 키는 이 폰에 저장되지 않아요. Cloudflare Worker 에만 보관되고, 이 앱은 비밀번호로만 접속해요.<br />
-        LIVE 코칭은 몇 초마다 AI 를 호출해서 사용료가 계속 나와요 (3분 뒤 자동 종료).</p>
+      <p class="note">API 키는 이 폰에 저장되지 않아요. Cloudflare Worker 에만 있고, 이 앱은 비밀번호로만 접속해요.<br />
+        AI 가이드는 장면이 바뀌고 폰이 멈출 때만 분석해요. 한 번에 약 0.5원이고, 같은 장면을 보고 있으면 요금이 나가지 않아요.</p>
       <div class="sheet-actions">
         <button id="set-test" class="btn-ghost">연결 확인</button>
         <button id="set-save" class="btn-mint">저장</button>

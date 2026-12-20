@@ -364,7 +364,23 @@ function toast(msg, ms = 2200) {
   toastTimer = setTimeout(() => el.classList.remove('show'), ms);
 }
 
-setupAI({ video, toast, onPattern: id => setPattern(id, true) });
+setupAI({
+  video, toast,
+  onPattern: id => setPattern(id, true),
+  // AI 가 "여기까지 확대" 를 추천했을 때: 카메라가 줌을 지원하면 그 배율로
+  zoomTo: f => {
+    if (!zoomCap) return false;
+    const cur = zoomCap.track.getSettings().zoom || zoomCap.min;
+    const z = Math.min(zoomCap.max, Math.max(zoomCap.min, cur * f));
+    zoomCap.track.applyConstraints({ advanced: [{ zoom: z }] }).catch(() => {});
+    return true;
+  },
+  // AI 가 "더 넓게" 를 추천하면 0.5× 버튼을 깜빡여서 알려주기
+  suggestWide: on => {
+    const b = [...$('lens').querySelectorAll('button')].find(x => x.textContent === '0.5×');
+    b?.classList.toggle('suggest', on && !b.classList.contains('on'));
+  },
+});
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
