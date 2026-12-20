@@ -530,3 +530,33 @@ button:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; 
 .dlg-actions button { padding: 12px 8px; border-radius: 12px; background: var(--fill); font-size: 15px; font-weight: 600; color: var(--text); }
 #dlg-ok { background: var(--accent); color: var(--accent-ink); }
 #dlg-ok.danger { background: rgba(255, 69, 58, .18); color: var(--danger); }
+
+/* 포트폴리오 안 "내 레시피" — 사진 없이도 바로 만들기 */
+#my-recipes { margin: 0 0 14px; }
+.mr-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.mr-head .label { color: var(--muted); }
+.mr-new { padding: 6px 2px; font-size: 14px; font-weight: 600; color: var(--accent); }
+.mr-list { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 -14px; padding: 2px 14px 4px; }
+.mr-list::-webkit-scrollbar { display: none; }
+.mr-chip { flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 9px 13px; border-radius: 12px;
+  background: var(--fill); box-shadow: inset 0 0 0 1.25px var(--accent-ring); text-align: left; }
+.mr-chip b { font-size: 14px; font-weight: 600; }
+.mr-chip small { font-size: 11.5px; color: var(--muted); }
+.mr-empty { width: 100%; padding: 16px; border-radius: 14px; border: 1px dashed var(--accent-ring); background: transparent;
+  color: var(--muted); font-size: 13.5px; line-height: 1.6; }
+/* 레시피 만들기 패널 */
+.rb-prev { position: relative; border-radius: 12px; overflow: hidden; background: #000; height: 30vh; height: 30dvh; }
+#rb-canvas { width: 100%; height: 100%; object-fit: contain; display: block; }
+.rb-tag { position: absolute; left: 8px; top: 8px; padding: 3px 8px; border-radius: 6px; background: rgba(0, 0, 0, .55); font-size: var(--label-size); letter-spacing: var(--label-track); font-weight: 600; }
+.rb-looks { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 10px 0 2px; }
+.rb-looks::-webkit-scrollbar { display: none; }
+.rb-looks button { flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 8px 12px; border-radius: 12px; background: var(--fill); text-align: left; }
+.rb-looks b { font-size: 13.5px; font-weight: 600; } .rb-looks small { font-size: 11px; color: var(--muted); }
+.rb-looks button.on { background: var(--accent); } .rb-looks button.on b, .rb-looks button.on small { color: var(--accent-ink); }
+.rb-row { display: grid; grid-template-columns: 64px 1fr 44px; align-items: center; gap: 10px; margin-top: 4px; }
+.rb-row span { font-size: 13px; color: var(--muted); font-weight: 600; }
+.rb-row b { font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
+.rb-row input { width: 100%; accent-color: var(--accent); height: 28px; }
+.rb-row.off { opacity: .4; pointer-events: none; }
+.rb-form { margin-top: 14px; }
+.rb-del { display: block; margin: 12px auto 0; }

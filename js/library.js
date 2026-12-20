@@ -1,7 +1,7 @@
 // 사진 보관함 — 아이폰 사진 앱처럼 화면 하나씩: gallery(그리드) → viewer(전체화면) → editor(보정)
 // 원본은 IndexedDB 의 photo.original 에 그대로 보존. 여기서 하는 일은 모두 폰 안에서 끝나요 (AI 평가 버튼만 서버 호출)
-import { listPhotos, putPhoto, deletePhoto, prevScore, listRecipes, addRecipe } from './store.js';
-import { setupLookEditor, applyLook, recipeLook, recipeSub, makeRecipe, suggestName, isIdentity } from './edit.js';
+import { listPhotos, putPhoto, deletePhoto, prevScore, listRecipes, addRecipe, updateRecipe, deleteRecipe } from './store.js';
+import { setupLookEditor, applyLook, recipeLook, recipeSub, makeRecipe, suggestName, isIdentity, previewRenderer, PRESETS, ADJ_KEYS, ZERO } from './edit.js';
 import { byId, miniSvg, weeklyChallenge } from './patterns.js';
 import { reviewPhoto, esc } from './ai.js';
 import { ask } from './ui.js';
@@ -84,6 +84,7 @@ export function setupLibrary({ toast, onClose, onChange, setPattern, openSetting
       </button>`).join('')
       : `<div class="empty">아직 사진이 없어요<br /><small>찍은 사진이 여기에 모여요</small><button id="empty-shoot" class="btn-accent">촬영하러 가기</button></div>`;
     $('sel-toggle').disabled = !photos.length;
+    renderMyRecipes();
     if (!photos.length && L.select) setSelect(false);
     updateSelBar();
   }
@@ -134,6 +135,128 @@ export function setupLibrary({ toast, onClose, onChange, setPattern, openSetting
   $('sel-recipe').addEventListener('click', () => {
     const targets = L.photos.filter(p => L.sel.has(p.id));
     if (targets.length) openRecipePanel(targets);
+  });
+
+  // ---------- 내 레시피: 사진 없이도 여기서 바로 만들기 · 고치기 · 지우기 ----------
+  async function renderMyRecipes() {
+    const list = await listRecipes().catch(() => []);
+    L.recipes = list;
+    $('my-recipes').innerHTML = `
+      <div class="mr-head"><span class="label">내 레시피${list.length ? ` · ${list.length}` : ''}</span><button class="mr-new" data-new>＋ 새 레시피</button></div>
+      ${list.length ? `<div class="mr-list">${list.map(r => `
+        <button class="mr-chip" data-rid="${r.id}"><b>${esc(r.name)}</b><small>${esc(recipeSub(r))}</small></button>`).join('')}</div>`
+      : `<button class="mr-empty" data-new>필름 · 강도 · 세부 조정을 골라<br />나만의 색감을 레시피로 저장해 두세요</button>`}`;
+  }
+  $('my-recipes').addEventListener('click', e => {
+    if (e.target.closest('[data-new]')) { openBuilder(null); return; }
+    const c = e.target.closest('.mr-chip'); if (!c) return;
+    const r = L.recipes.find(x => x.id === Number(c.dataset.rid)); if (r) openBuilder(r);
+  });
+
+  // 미리보기용 장면: 가장 최근 사진, 없으면 하늘·바다·피부·초록이 있는 샘플
+  function sampleScene() {
+    const c = document.createElement('canvas'); c.width = 640; c.height = 480;
+    const g = c.getContext('2d');
+    let gr = g.createLinearGradient(0, 0, 0, 260); gr.addColorStop(0, '#5b9bd5'); gr.addColorStop(1, '#cfe3f2'); g.fillStyle = gr; g.fillRect(0, 0, 640, 260);
+    gr = g.createLinearGradient(0, 260, 0, 340); gr.addColorStop(0, '#2f7fa8'); gr.addColorStop(1, '#5fb0c9'); g.fillStyle = gr; g.fillRect(0, 260, 640, 80);
+    gr = g.createLinearGradient(0, 340, 0, 480); gr.addColorStop(0, '#e2c9a0'); gr.addColorStop(1, '#b8956a'); g.fillStyle = gr; g.fillRect(0, 340, 640, 140);
+    g.fillStyle = '#fff6d8'; g.beginPath(); g.arc(520, 80, 34, 0, 7); g.fill();
+    g.fillStyle = '#3f7d3a'; g.beginPath(); g.ellipse(90, 330, 110, 60, 0, 0, 7); g.fill();
+    g.fillStyle = '#5c9a43'; g.beginPath(); g.ellipse(150, 320, 70, 40, 0, 0, 7); g.fill();
+    g.fillStyle = '#c94f3d'; g.fillRect(300, 300, 70, 110);                          // 빨간 옷
+    g.fillStyle = '#e9b48e'; g.beginPath(); g.arc(335, 270, 32, 0, 7); g.fill();        // 피부
+    g.fillStyle = '#2b2118'; g.beginPath(); g.arc(335, 255, 32, Math.PI, 0); g.fill(); // 머리
+    g.fillStyle = '#f2d23c'; g.fillRect(430, 380, 90, 60);                          // 노란 소품
+    return c;
+  }
+  const bState = { r: null, look: null, pr: null, raf: 0 };
+  async function openBuilder(r) {
+    bState.r = r;
+    bState.look = r ? { preset: r.preset, strength: r.strength, adj: { ...ZERO(), ...r.adj }, ...(r.base ? { base: r.base } : {}) }
+      : { preset: 'portra400', strength: 80, adj: ZERO() };
+    const chips = [['clean', '원본', '필름 없음'], ...(bState.look.preset === 'ai' ? [['ai', 'AI 추천', '저장된 값']] : []),
+      ...PRESETS.map(p => { const [a, b] = p.label.split(' · '); return [p.id, a, b]; })];
+    openPanel(r ? '레시피 고치기' : '새 레시피', `
+      <div class="rb-prev"><canvas id="rb-canvas"></canvas><span class="rb-tag" id="rb-tag"></span></div>
+      <div id="rb-looks" class="rb-looks">${chips.map(([id, a, b]) => `<button data-id="${id}"><b>${esc(a)}</b><small>${esc(b)}</small></button>`).join('')}</div>
+      <label class="rb-row" id="rb-strength-row"><span>강도</span><input id="rb-strength" type="range" min="0" max="100" step="1" /><b id="rb-strength-val"></b></label>
+      ${ADJ_KEYS.map(([k, n]) => `<label class="rb-row"><span>${n}</span><input type="range" min="-100" max="100" step="1" data-k="${k}" /><b data-v="${k}"></b></label>`).join('')}
+      <form id="rb-form" class="pn-form rb-form">
+        <input id="rb-name" maxlength="14" placeholder="이름 (예: 카페 감성)" autocomplete="off" enterkeyhint="done" value="${r ? esc(r.name) : ''}" />
+        <button type="submit" class="btn-accent">${r ? '저장' : '레시피 저장'}</button>
+      </form>
+      ${r ? '<button id="rb-del" class="link-danger rb-del">이 레시피 삭제</button>' : ''}`);
+    panel._ctx = null;
+    const cv = $('rb-canvas');
+    bState.pr = previewRenderer(cv);
+    let scene = sampleScene(), tag = '샘플 장면';
+    const latest = L.photos[0];
+    if (latest) {
+      try {
+        const bmp = await createImageBitmap(latest.original || latest.blob);
+        const c = document.createElement('canvas'); const k = Math.min(1, 900 / Math.max(bmp.width, bmp.height));
+        c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+        c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height); bmp.close?.();
+        scene = c; tag = '최근 사진으로 미리보기';
+      } catch (e) { console.warn(e); }
+    }
+    if (!$('rb-canvas')) return;          // 그 사이 패널이 닫혔으면
+    $('rb-tag').textContent = tag;
+    bState.pr.set(scene);
+    scene.width = scene.height = 0;
+    syncBuilder();
+  }
+  function syncBuilder() {
+    const l = bState.look;
+    document.querySelectorAll('#rb-looks button').forEach(b => b.classList.toggle('on', b.dataset.id === l.preset));
+    $('rb-strength').value = l.strength; $('rb-strength-val').textContent = `${l.strength}%`;
+    $('rb-strength-row').classList.toggle('off', l.preset === 'clean');
+    document.querySelectorAll('.rb-row input[data-k]').forEach(i => { i.value = l.adj[i.dataset.k] || 0; $("panel-body").querySelector(`[data-v="${i.dataset.k}"]`).textContent = i.value; });
+    drawBuilder();
+  }
+  function drawBuilder() {
+    cancelAnimationFrame(bState.raf);
+    bState.raf = requestAnimationFrame(() => bState.pr?.draw(bState.look));
+  }
+  $('panel-body').addEventListener('click', async e => {
+    const chip = e.target.closest('#rb-looks button');
+    if (chip) {
+      bState.look.preset = chip.dataset.id;
+      if (chip.dataset.id !== 'ai') delete bState.look.base;
+      if (chip.dataset.id !== 'clean' && !bState.look.strength) bState.look.strength = 80;
+      if (!$('rb-name').value.trim() && !bState.r && chip.dataset.id !== 'clean') $('rb-name').placeholder = `이름 (예: ${chip.querySelector('b').textContent})`;
+      syncBuilder(); return;
+    }
+    if (e.target.closest('#rb-del')) {
+      const r = bState.r; if (!r) return;
+      if (!await ask({ title: `'${r.name}' 레시피를 지울까요?`, msg: '이미 보정한 사진은 그대로예요', ok: '삭제', danger: true })) return;
+      try { await deleteRecipe(r.id); } catch (err) { console.error(err); toast('레시피를 지우지 못했어요'); return; }
+      closePanel(); await editor.reloadRecipes(); renderMyRecipes();
+      toast(`'${r.name}' 레시피를 지웠어요`);
+    }
+  });
+  $('panel-body').addEventListener('input', e => {
+    const i = e.target; if (!$('rb-canvas')) return;
+    if (i.id === 'rb-strength') { bState.look.strength = Number(i.value); $('rb-strength-val').textContent = `${i.value}%`; drawBuilder(); return; }
+    if (i.dataset?.k) { bState.look.adj[i.dataset.k] = Number(i.value); $("panel-body").querySelector(`[data-v="${i.dataset.k}"]`).textContent = i.value; drawBuilder(); }
+  });
+  $('panel-body').addEventListener('submit', async e => {
+    if (e.target.id !== 'rb-form') return;
+    e.preventDefault();
+    const name = $('rb-name').value.trim().slice(0, 14);
+    const l = bState.look, r = bState.r;
+    if (!name) { toast('레시피 이름을 넣어 주세요'); $('rb-name').focus(); return; }
+    if (isIdentity(l)) { toast('필름을 고르거나 슬라이더를 움직여 주세요'); return; }
+    const all = await listRecipes().catch(() => []);
+    if (all.some(x => x.name === name && x.id !== r?.id)) { toast('같은 이름의 레시피가 있어요. 다른 이름으로 해 주세요'); return; }
+    const data = makeRecipe(name, l, {});
+    try {
+      if (r) await updateRecipe({ ...data, id: r.id, time: r.time });
+      else await addRecipe(data);
+    } catch (err) { console.error(err); toast('레시피를 저장하지 못했어요'); return; }
+    $('rb-name').blur();
+    closePanel(); await editor.reloadRecipes(); renderMyRecipes();
+    toast(r ? `'${name}' 레시피를 고쳤어요` : `'${name}' 레시피를 저장했어요`);
   });
 
   // ---------- 2) 전체화면 뷰어 ----------
@@ -281,6 +404,7 @@ export function setupLibrary({ toast, onClose, onChange, setPattern, openSetting
     requestAnimationFrame(() => panel.classList.add('in'));
   }
   function closePanel() {
+    if (bState.pr) { cancelAnimationFrame(bState.raf); bState.pr.release(); bState.pr = null; }
     if (panel.hidden) return;
     panel.classList.remove('in');
     panel.hidden = true;
@@ -360,6 +484,7 @@ export function setupLibrary({ toast, onClose, onChange, setPattern, openSetting
       await editor.reloadRecipes();
       toast(`'${name}' 레시피를 저장했어요`);
       openRecipePanel([p]);
+      renderMyRecipes();
     } catch (err) { console.error(err); toast('레시피를 저장하지 못했어요'); }
   });
 

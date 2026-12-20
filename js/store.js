@@ -55,3 +55,4 @@ export async function renameRecipe(id, name) {
   r.name = name;
   await run('readwrite', s => s.put(r), RECIPES);
 }
+export const updateRecipe = r => run('readwrite', s => s.put(r), RECIPES);

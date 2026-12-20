@@ -12,6 +12,7 @@ export const PRESETS = [
   { id: 'pro400h', label: '청량 파스텔 · Pro 400H', exposure: 0.48, contrast: -19, highlights: -50, shadows: 33, whites: -5, blacks: -15, hsl: { hG: -20, hB: -5, sO: -15, sG: -24, sB: -18, lO: 10 }, grade: { shadowH: 190, shadowS: 8, highH: 45, highS: 5 }, grain: 21 },
 ];
 // 세부 조정 6개 (-100~100) — AI 보정 레시피와 같은 이름
+export const ZERO = () => ({ ...ZERO_ADJ });
 export const ADJ_KEYS = [['exposure', '노출'], ['highlights', '하이라이트'], ['shadows', '그림자'], ['contrast', '대비'], ['saturation', '채도'], ['warmth', '따뜻함']];
 const ZERO_ADJ = Object.fromEntries(ADJ_KEYS.map(([k]) => [k, 0]));
 const BANDS = ['R', 'O', 'Y', 'G', 'A', 'B', 'P', 'M'];
@@ -209,6 +210,26 @@ function scaled(src, w, h) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const ctx = c.getContext('2d'); ctx.imageSmoothingQuality = 'high'; ctx.drawImage(src, 0, 0, w, h);
   return c;
+}
+
+/** 작은 미리보기 렌더러 (레시피 만들기 패널용): set(이미지/캔버스) → draw(look) */
+export function previewRenderer(canvas) {
+  let engine = null, src = null;
+  try { engine = new FilmEngine(canvas); if (!engine.ok) engine = null; } catch { engine = null; }
+  return {
+    set(img, side = 900) {
+      const w0 = img.naturalWidth || img.width, h0 = img.naturalHeight || img.height;
+      const k = Math.min(1, side / Math.max(w0, h0));
+      src = scaled(img, Math.round(w0 * k), Math.round(h0 * k));
+      if (engine) engine.setSource(src, src.width, src.height);
+    },
+    draw(look) {
+      if (!src) return;
+      const P = buildParams(look && !isIdentity(look) ? look : { preset: 'clean', strength: 0, adj: ZERO_ADJ }, null);
+      if (engine) engine.render(P); else renderCPU(src, src.width, src.height, P, canvas);
+    },
+    release() { if (engine) engine.release(); if (src) src.width = src.height = 0; src = null; },
+  };
 }
 
 // ---------------- 미리보기 편집기 (원탭 프리셋 · 강도 · 원본↔보정 비교 · 세부 조정) ----------------
