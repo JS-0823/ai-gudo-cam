@@ -419,7 +419,25 @@ const ai = setupAI({
   },
 });
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+// 앱 버전 (⚙︎ 설정 아래에 보여요 — 아이폰에 새 버전이 들어왔는지 확인용)
+const APP_VERSION = 'v16';
+$('app-version').textContent = `앱 버전 ${APP_VERSION}`;
+
+// 서비스 워커: 새 버전이 설치되면 자동으로 한 번 새로고침해서 바로 반영
+if ('serviceWorker' in navigator) {
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloaded) return;
+    reloaded = true;
+    location.reload();
+  });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => reg.update()).catch(() => {});
+  // 홈 화면 앱은 백그라운드에서 다시 열 때도 새 버전 확인
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') navigator.serviceWorker.getRegistration().then(r => r?.update()).catch(() => {});
+  });
+}
 
 // 한 번 허용했으면 시작 버튼 없이 바로 카메라 켜기 (모든 준비가 끝난 뒤 실행)
 if (localStorage.getItem('cam-ok') === '1') boot(false);
