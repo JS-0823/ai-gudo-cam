@@ -30,7 +30,7 @@
       <button id="pattern-btn" class="pill pattern-pill"><span class="muted">구도</span> <b id="pattern-name">삼분할</b> <span id="pattern-ai" class="ai-tag" hidden>AI</span> ▾</button>
       <div class="top-right">
         <button id="live-btn" class="pill" aria-pressed="false">LIVE</button>
-        <button id="settings-btn" class="pill icon" aria-label="설정">⚙︎</button>
+        <button id="settings-btn" class="pill icon" aria-label="설정">⚙︎<i id="credit-dot" hidden></i></button>
       </div>
     </header>
 
@@ -114,6 +114,11 @@
         <span>AI 서버 주소</span>
         <input id="set-url" type="url" autocomplete="off" inputmode="url" />
       </label>
+      <label class="field">
+        <span>Anthropic 남은 크레딧 ($) — 충전할 때마다 콘솔에 보이는 잔액을 입력</span>
+        <input id="set-credit" type="number" inputmode="decimal" step="0.01" min="0" placeholder="예: 5" />
+      </label>
+      <p id="credit-status" class="note"></p>
       <p class="note">API 키는 이 폰에 저장되지 않아요. Cloudflare Worker 에만 보관되고, 이 앱은 비밀번호로만 접속해요.<br />
         LIVE 코칭은 몇 초마다 AI 를 호출해서 사용료가 계속 나와요 (3분 뒤 자동 종료).</p>
       <div class="sheet-actions">

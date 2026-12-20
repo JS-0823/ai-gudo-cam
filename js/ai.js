@@ -16,6 +16,36 @@ const cfg = {
 
 class AIError extends Error { constructor(msg, code) { super(msg); this.code = code; } }
 
+// ----- 크레딧 추정: Worker 가 호출마다 실제 사용량으로 계산한 요금을 모아서 남은 잔액을 추정 -----
+const LOW_CREDIT = 0.5;
+let notify = () => {};
+const credit = {
+  get base() { const v = localStorage.getItem('credit-base'); return v === null ? null : Number(v); },
+  get spent() { return Number(localStorage.getItem('credit-spent') || 0); },
+  get remaining() { return this.base === null ? null : Math.max(0, this.base - this.spent); },
+  set(balance) {
+    localStorage.setItem('credit-base', String(balance));
+    localStorage.setItem('credit-spent', '0');
+    localStorage.removeItem('credit-warned');
+    localStorage.removeItem('credit-empty');
+    checkCredit();
+  },
+  add(cost) {
+    if (!(cost > 0)) return;
+    localStorage.setItem('credit-spent', String(this.spent + cost));
+    checkCredit();
+  },
+};
+function checkCredit() {
+  const r = credit.remaining, empty = localStorage.getItem('credit-empty') === '1';
+  const low = empty || (r !== null && r <= LOW_CREDIT);
+  const dot = $('credit-dot'); if (dot) dot.hidden = !low;
+  if (low && !localStorage.getItem('credit-warned')) {
+    localStorage.setItem('credit-warned', '1');
+    notify(empty ? 'Anthropic 크레딧이 다 떨어졌어요. 충전해 주세요.' : `크레딧이 약 $${r.toFixed(2)} 남았어요. 충전할 때가 됐어요!`, 5000);
+  }
+}
+
 /** Worker 호출 공통 */
 async function callWorker(mode, frame, signal) {
   if (!cfg.token) throw new AIError('먼저 ⚙︎ 설정에서 앱 비밀번호를 입력해 주세요.', 'no_token');
@@ -32,7 +62,9 @@ async function callWorker(mode, frame, signal) {
     throw new AIError('AI 서버에 연결할 수 없어요. 인터넷 연결을 확인해 주세요.', 'network');
   }
   const data = await res.json().catch(() => ({}));
+  if (data.code === 'no_credit') { localStorage.setItem('credit-empty', '1'); localStorage.removeItem('credit-warned'); checkCredit(); }
   if (!res.ok || !data.result) throw new AIError(data.error || `서버 오류 (${res.status})`, data.code);
+  credit.add(data.usage?.cost_usd);
   return data.result;
 }
 
@@ -68,13 +100,30 @@ export function setupAI({ video, toast, onPattern }) {
   const btn = $('ai-btn'), liveBtn = $('live-btn'), coach = $('coach'), boxes = $('boxes');
   let busy = false, live = false, liveStart = 0, liveTimer = null, ctrl = null, boxTimer = null, last = null;
 
+  notify = toast;
+  checkCredit();
+
   // ----- 설정 -----
-  const openSettings = () => { $('set-token').value = cfg.token; $('set-url').value = cfg.url; $('settings').hidden = false; };
+  const fmt = v => (Math.round(v * 100) / 100).toString();
+  const openSettings = () => {
+    $('set-token').value = cfg.token; $('set-url').value = cfg.url;
+    const r = credit.remaining;
+    $('set-credit').value = r === null ? '' : fmt(r);
+    const st = $('credit-status');
+    st.textContent = r === null ? '잔액을 입력하면 $0.50 이하가 될 때 알려드려요.'
+      : `추정 남은 크레딧 $${r.toFixed(2)} · 입력 후 이 앱에서 $${credit.spent.toFixed(3)} 사용 (같은 키를 다른 곳에서 쓴 건 포함 안 됨)`;
+    st.classList.toggle('low', localStorage.getItem('credit-empty') === '1' || (r !== null && r <= LOW_CREDIT));
+    $('settings').hidden = false;
+  };
   $('settings-btn').addEventListener('click', openSettings);
   $('set-save').addEventListener('click', () => {
     const t = $('set-token').value.trim(), u = $('set-url').value.trim().replace(/\/+$/, '');
     t ? localStorage.setItem('ai-token', t) : localStorage.removeItem('ai-token');
     u && u !== DEFAULT_URL ? localStorage.setItem('ai-url', u) : localStorage.removeItem('ai-url');
+    const c = $('set-credit').value.trim();
+    const r = credit.remaining;
+    if (c === '') { localStorage.removeItem('credit-base'); localStorage.removeItem('credit-empty'); checkCredit(); }
+    else if (Number(c) >= 0 && (r === null || fmt(r) !== fmt(Number(c)))) credit.set(Number(c));   // 바뀐 경우만 새 잔액으로
     $('settings').hidden = true;
     toast('저장했어요');
   });

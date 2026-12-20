@@ -138,7 +138,10 @@ export default {
       if (e instanceof Anthropic.AuthenticationError) return json({ error: '서버의 Anthropic API 키가 올바르지 않아요.' }, 502);
       if (e instanceof Anthropic.PermissionDeniedError) return json({ error: 'API 키에 모델 사용 권한이 없어요.' }, 502);
       if (e instanceof Anthropic.RateLimitError) return json({ error: '요청이 많아요. 잠시 후 다시 시도해 주세요.' }, 429);
-      if (e instanceof Anthropic.BadRequestError) return json({ error: `요청 오류: ${e.message}` }, 400);
+      if (e instanceof Anthropic.BadRequestError) {
+        if (/credit balance/i.test(e.message || '')) return json({ error: 'Anthropic 크레딧이 다 떨어졌어요. platform.claude.com 에서 충전해 주세요.', code: 'no_credit' }, 402);
+        return json({ error: `요청 오류: ${e.message}` }, 400);
+      }
       if (e instanceof Anthropic.APIConnectionError) return json({ error: 'AI 서버에 연결하지 못했어요.' }, 502);
       if (e instanceof Anthropic.APIError) return json({ error: `AI 서버 오류 (${e.status ?? '?'})` }, 502);
       return json({ error: '알 수 없는 오류가 났어요.' }, 500);
@@ -153,9 +156,16 @@ export default {
       return json({ error: 'AI 답변을 읽지 못했어요. 다시 시도해 주세요.' }, 502);
     }
     if (mode === 'coach') result.subjects = normalizeSubjects(result.subjects, w, h);
-    return json({ result });
+    return json({ result, usage: { cost_usd: costUsd(res.usage) } });
   },
 };
+
+// 이번 호출 요금(달러) — Claude Haiku 5.5: 입력 $0.10 / 출력 $0.50 (100만 토큰당, 프롬프트 10만 토큰 이하 기준)
+// 생각(thinking) 토큰은 output_tokens 에 포함돼요. 앱이 이 값을 모아 남은 크레딧을 추정해요.
+function costUsd(u = {}) {
+  const input = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) * 1.25 + (u.cache_read_input_tokens || 0) * 0.1;
+  return Number(((input * 0.10 + (u.output_tokens || 0) * 0.50) / 1e6).toFixed(6));
+}
 
 // 픽셀 박스 → 0~1 비율 (앱 화면 크기와 무관하게 그리도록)
 function normalizeSubjects(subjects, w, h) {

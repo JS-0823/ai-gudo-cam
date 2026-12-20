@@ -24,7 +24,9 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .btn-ghost { background: var(--surface-2); color: var(--text); padding: 14px 20px; border-radius: 999px; font-size: 16px; font-weight: 600; }
 .btn-ghost:disabled { opacity: .6; }
 .pill { padding: 8px 14px; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: 13px; font-weight: 700; }
-.pill.icon { padding: 8px 12px; }
+.pill.icon { padding: 8px 12px; position: relative; }
+#credit-dot { position: absolute; top: 2px; right: 2px; width: 9px; height: 9px; border-radius: 50%; background: var(--danger); box-shadow: 0 0 0 2px var(--bg); }
+#credit-status.low { color: var(--danger); font-weight: 700; }
 .pill[aria-pressed="true"] { background: var(--mint); color: #04130d; }
 #live-btn[aria-pressed="true"] { animation: livepulse 1.4s ease-in-out infinite; }
 @keyframes livepulse { 50% { box-shadow: 0 0 0 4px var(--mint-dim); } }

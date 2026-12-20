@@ -107,7 +107,11 @@ Worker → **Settings → Variables and Secrets → Add** → Type **Secret**
 - "서버의 Anthropic API 키가 올바르지 않아요" → API 키 다시 복사해서 Secret 수정
 - 그 외 오류 → Worker → **Logs**(Observability)에서 원인 확인
 
-**요금**: AI 모델은 **Claude Haiku 5.5** 라서 AI 코치·평가 1번에 약 1원, LIVE 3분에 약 20~30원이에요. 매일 써도 한 달 몇백 원~천 원대예요. Anthropic 콘솔에서 월 사용 한도를 정해두면 더 안심이에요. Cloudflare Workers는 무료 플랜으로 충분해요.
+**요금**: AI 모델은 **Claude Haiku 5.5** 라서 AI 코치·평가 1번에 약 1원, LIVE 3분에 약 20~30원이에요. 매일 써도 한 달 몇백 원~천 원대예요. Anthropic 콘솔에서 월 사용 한도를 정해두면 더 안심이에요.
+
+**크레딧 알림**: ⚙︎ 설정의 "Anthropic 남은 크레딧"에 콘솔 잔액을 넣어두면, 앱이 호출마다 실제 사용량으로 요금을 빼서
+**약 $0.50 이하가 되면 알림 + ⚙︎ 에 빨간 점**을 보여줘요. 충전한 뒤에는 새 잔액을 다시 입력하세요.
+(추정치라서 같은 API 키를 다른 곳에서도 쓰면 실제 잔액과 달라져요. 크레딧이 완전히 떨어지면 그 오류도 알려줘요.) Cloudflare Workers는 무료 플랜으로 충분해요.
 
 ---
 
