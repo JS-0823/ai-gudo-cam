@@ -75,19 +75,19 @@ button:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; 
 /* ---------- 카메라 화면 ----------
    세로 3단: 상단 바(고정) / 뷰파인더(남는 공간 전부) / 하단 모드·렌즈·셔터(고정) — 서로 겹치지 않음 */
 #camera-screen { position: fixed; inset: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
-#topbar { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: calc(env(safe-area-inset-top) + 6px) 14px 8px; }
-.top-right { display: flex; gap: 8px; align-items: center; }
-.chip-btn { height: 32px; padding: 0 13px; border-radius: 999px; background: var(--glass);
-  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
-  font-size: 13.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 7px; }
-#pattern-btn::after { content: ""; width: 5px; height: 5px; border-right: 1.3px solid var(--muted); border-bottom: 1.3px solid var(--muted);
+/* 상단 바 — 어떤 효과에도 가려지지 않게 최상위, 균일한 다크 글래스 + 선명한 화이트 (blur·투명도 겹침 없음) */
+#topbar { position: relative; z-index: 30; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: calc(env(safe-area-inset-top) + 8px) 14px 10px; }
+.top-left, .top-right { display: flex; gap: 8px; align-items: center; }
+#topbar button { height: 34px; background: rgba(28, 28, 30, .85); color: rgba(255, 255, 255, .92);
+  -webkit-backdrop-filter: none; backdrop-filter: none; opacity: 1; }
+.chip-btn { padding: 0 14px; border-radius: 999px; font-size: 13.5px; font-weight: 600; line-height: 1;
+  display: inline-flex; align-items: center; gap: 7px; }
+#pattern-btn::after { content: ""; width: 5px; height: 5px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
   transform: translateY(-2px) rotate(45deg); }
 #pattern-ai { color: var(--accent); }
-#motion-btn { color: var(--muted); font-weight: 500; }
-.icon-btn { position: relative; width: 32px; height: 32px; border-radius: 50%; background: var(--glass);
-  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); display: grid; place-items: center; }
-.icon-btn svg { width: 17px; height: 17px; fill: none; stroke: var(--text); stroke-width: 1.5; stroke-linecap: round; }
+.icon-btn { position: relative; width: 34px; padding: 0; border-radius: 50%; display: grid; place-items: center; }
+.icon-btn svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 #credit-dot { position: absolute; top: 0; right: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); box-shadow: 0 0 0 2px var(--bg); }
 
 #stage { flex: 1; min-height: 0; overflow: hidden; position: relative; padding: 0 6px; }
