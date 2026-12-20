@@ -1,6 +1,6 @@
 // 필름 색감 보정 — WebGL 셰이더로 폰 안에서 계산 (원본은 IndexedDB 에 따로 보관해서 언제든 되돌리기)
 // 프리셋 값 출처: peva3/EmulsionPresets (MIT) 의 Lightroom 값 → 이 엔진 단위로 그대로 사용
-import { putPhoto } from './store.js';
+import { putPhoto, addRecipe, deleteRecipe, listRecipes } from './store.js';
 
 export const PRESETS = [
   { id: 'portra400', label: '따뜻한 인물 · Portra 400', exposure: 0.50, contrast: -7.5, highlights: -55, shadows: 32, whites: -2, blacks: 12, hsl: { hO: -3, hY: -8, hG: -15, hB: -5, sO: -5, sG: -22.5, sB: -15, lO: 15, lB: -10 }, grade: { shadowH: 210, shadowS: 8, highH: 45, highS: 12 }, grain: 28 },
@@ -20,9 +20,10 @@ const DEFAULT_STRENGTH = 80;
 const clamp = (v, a = -100, b = 100) => Math.min(b, Math.max(a, v));
 const aiBase = e => e ? { exposure: e.exposure / 100, contrast: e.contrast, highlights: e.highlights, shadows: e.shadows, saturation: e.saturation, temp: e.warmth } : {};
 
-/** look { preset: 'clean'|'ai'|프리셋id, strength 0~100, adj{6} } → 셰이더 값 */
+/** look { preset: 'clean'|'ai'|프리셋id, strength 0~100, adj{6}, base?, recipe? } → 셰이더 값
+ *  base: 내 레시피가 "AI 추천"으로 저장됐을 때의 값 스냅숏 (다른 사진에도 같은 색감이 나오게) */
 export function buildParams(look, aiEdit) {
-  const base = look.preset === 'ai' ? aiBase(aiEdit) : PRESETS.find(p => p.id === look.preset) || {};
+  const base = look.base || (look.preset === 'ai' ? aiBase(aiEdit) : PRESETS.find(p => p.id === look.preset) || {});
   const k = look.strength / 100, a = { ...ZERO_ADJ, ...look.adj };
   const b = key => (base[key] || 0) * k, hsl = base.hsl || {}, gr = base.grade || {};
   const band = ch => { const v = BANDS.map(n => (hsl[ch + n] || 0) * k); return [...v, v[0]]; };
@@ -193,17 +194,24 @@ export function setupLookEditor({ onCommit, toast }) {
   const strength = $('strength'), fine = $('fine-sliders');
   let engine = null;
   try { engine = new FilmEngine(cv); if (!engine.ok) engine = null; } catch (e) { console.warn(e); engine = null; }
-  const st = { photo: null, orig: null, look: null, src: null, url: null, raf: 0, timer: 0, chain: Promise.resolve(), busy: 0, ver: 0, x: 50 };
+  const st = { photo: null, orig: null, look: null, src: null, url: null, raf: 0, timer: 0, chain: Promise.resolve(), busy: 0, ver: 0, x: 50, recipes: [] };
+  const loadRecipes = async () => { try { st.recipes = await listRecipes(); } catch (e) { console.warn(e); st.recipes = []; } if (st.photo) renderChips(); };
+  loadRecipes();
 
   fine.innerHTML = ADJ_KEYS.map(([k, n]) => `
     <label class="fine-row"><span>${n}</span><input type="range" min="-100" max="100" step="1" value="0" data-k="${k}" /><b data-v="${k}">0</b></label>`).join('');
 
+  const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const presetName = id => id === 'clean' ? '원본' : id === 'ai' ? 'AI 추천' : (PRESETS.find(p => p.id === id)?.label.split(' · ')[1] || id);
+  // 칩 순서: 깨끗한 원본 · AI 추천 · 내 레시피(최근 저장 순) · 기본 필름 6종
   function renderChips() {
-    const cur = st.look?.preset || 'clean';
+    const cur = st.look?.recipe ? `r:${st.look.recipe}` : st.look?.preset || 'clean';
     const items = [['clean', '깨끗한 원본', '원본'], ...(st.photo.edit ? [['ai', 'AI 추천', st.photo.edit.style || '맞춤']] : []),
+      ...st.recipes.map(r => [`r:${r.id}`, r.name, `${presetName(r.preset)}${r.preset === 'clean' ? '' : ` · ${r.strength}%`}`, r.id]),
       ...PRESETS.map(p => { const [a, b] = p.label.split(' · '); return [p.id, a, b]; })];
-    $('looks').innerHTML = items.map(([id, a, b]) =>
-      `<button data-id="${id}" class="${id === cur ? 'on' : ''}" aria-pressed="${id === cur}"><b>${a}</b><small>${b}</small></button>`).join('');
+    $('looks').innerHTML = items.map(([id, a, b, rid]) =>
+      `<button data-id="${id}" class="${id === cur ? 'on' : ''}${rid ? ' mine' : ''}" aria-pressed="${id === cur}"><b>${esc(a)}</b><small>${esc(b)}</small>${
+        rid ? `<span class="del" data-del="${rid}" role="button" aria-label="${esc(a)} 레시피 삭제">×</span>` : ''}</button>`).join('');
   }
   function syncControls() {
     const l = st.look || { preset: 'clean', strength: DEFAULT_STRENGTH, adj: ZERO_ADJ };
@@ -214,6 +222,7 @@ export function setupLookEditor({ onCommit, toast }) {
 
   async function open(photo) {
     st.photo = photo; st.ver++;
+    if (!$('recipe-form').hidden) { $('recipe-form').hidden = true; $('recipe-save').hidden = false; }
     st.orig = photo.original || photo.blob;
     // v16 이전에 "AI 보정" 한 사진은 AI 추천 100% 로 취급
     st.look = photo.look || (photo.original ? { preset: 'ai', strength: 100, adj: { ...ZERO_ADJ } } : null);
@@ -269,8 +278,73 @@ export function setupLookEditor({ onCommit, toast }) {
     return st.chain;
   }
 
+  // ----- 내 레시피: 저장 · 적용 · 삭제 (모두 이 폰의 IndexedDB 에 영구 저장) -----
+  async function removeRecipe(id) {
+    const r = st.recipes.find(x => x.id === id); if (!r) return;
+    if (!confirm(`'${r.name}' 레시피를 지울까요?\n(이미 보정한 사진은 그대로예요)`)) return;
+    try { await deleteRecipe(id); } catch (e) { console.error(e); toast('레시피를 지우지 못했어요'); return; }
+    if (st.look?.recipe === id) delete st.look.recipe;
+    await loadRecipes();
+    toast(`'${r.name}' 레시피를 지웠어요`);
+  }
+  function applyRecipe(id) {
+    const r = st.recipes.find(x => x.id === id); if (!r) return;
+    const prev = st.look;
+    st.look = { preset: r.preset, strength: r.strength, adj: { ...ZERO_ADJ, ...r.adj }, recipe: r.id, ...(r.base ? { base: r.base } : {}) };
+    if (isIdentity(prev)) st.x = 50;
+    renderChips(); syncControls(); changed();
+  }
+  const form = $('recipe-form'), nameIn = $('recipe-name');
+  $('recipe-save').addEventListener('click', () => {
+    if (!st.photo) return;
+    if (isIdentity(st.look)) { toast('먼저 필름을 고르거나 슬라이더를 움직여 주세요'); return; }
+    const l = st.look;
+    nameIn.value = l.recipe ? '' : (l.preset === 'clean' ? '내 보정' : l.preset === 'ai' ? (st.photo.edit?.style || 'AI 추천') : PRESETS.find(p => p.id === l.preset)?.label.split(' · ')[0] || '');
+    form.hidden = false; $('recipe-save').hidden = true;
+    nameIn.focus(); nameIn.select();
+  });
+  const closeForm = () => { form.hidden = true; $('recipe-save').hidden = false; nameIn.blur(); };
+  $('recipe-cancel').addEventListener('click', closeForm);
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const name = nameIn.value.trim().slice(0, 14);
+    if (!name) { toast('레시피 이름을 넣어 주세요'); nameIn.focus(); return; }
+    const l = st.look;
+    if (isIdentity(l)) { closeForm(); return; }
+    const recipe = { name, preset: l.preset, strength: l.strength, adj: { ...ZERO_ADJ, ...l.adj } };
+    // AI 추천은 사진마다 값이 달라서, 저장하는 순간의 값을 같이 담아 둬야 다른 사진에도 같은 색감이 나와요
+    const base = l.base || (l.preset === 'ai' ? aiBase(st.photo.edit) : null);
+    if (base) recipe.base = base;
+    try {
+      const id = await addRecipe(recipe);
+      st.look.recipe = id;
+      await loadRecipes();
+      closeForm();
+      $('looks').scrollTo({ left: 0, behavior: 'smooth' });
+      toast(`'${name}' 레시피를 저장했어요`);
+    } catch (err) { console.error(err); toast('레시피를 저장하지 못했어요'); }
+  });
+
+  // 길게 누르면 삭제 (가로 스크롤하면 취소)
+  let press = null;
+  $('looks').addEventListener('pointerdown', e => {
+    const b = e.target.closest('button.mine'); if (!b || e.target.closest('[data-del]')) return;
+    const id = Number(b.dataset.id.slice(2));
+    press = { x: e.clientX, y: e.clientY, fired: false, t: setTimeout(() => { press.fired = true; navigator.vibrate?.(15); removeRecipe(id); }, 550) };
+  });
+  const cancelPress = e => { if (press && (!e || e.type !== 'pointermove' || Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10)) { clearTimeout(press.t); if (!press.fired) press = null; } };
+  $('looks').addEventListener('pointermove', cancelPress);
+  $('looks').addEventListener('pointerup', () => { if (press) clearTimeout(press.t); });
+  $('looks').addEventListener('pointercancel', cancelPress);
+  $('looks').addEventListener('contextmenu', e => { if (e.target.closest('button.mine')) e.preventDefault(); });
+
   $('looks').addEventListener('click', e => {
+    if (press?.fired) { press = null; return; }      // 길게 눌러 삭제한 직후의 탭은 무시
+    press = null;
+    const del = e.target.closest('[data-del]');
+    if (del) { removeRecipe(Number(del.dataset.del)); return; }
     const b = e.target.closest('button'); if (!b || !st.photo) return;
+    if (b.dataset.id.startsWith('r:')) { applyRecipe(Number(b.dataset.id.slice(2))); return; }
     const prev = st.look;
     st.look = { preset: b.dataset.id, strength: b.dataset.id === 'clean' ? DEFAULT_STRENGTH : (prev && prev.preset !== 'clean' ? prev.strength : DEFAULT_STRENGTH), adj: { ...ZERO_ADJ, ...prev?.adj } };
     if (b.dataset.id === 'clean') st.look.adj = { ...ZERO_ADJ };
@@ -280,12 +354,14 @@ export function setupLookEditor({ onCommit, toast }) {
   strength.addEventListener('input', () => {
     if (!st.look || st.look.preset === 'clean') return;
     st.look.strength = Number(strength.value); $('strength-val').textContent = `${strength.value}%`;
+    if (st.look.recipe) { delete st.look.recipe; renderChips(); }
     changed();
   });
   fine.addEventListener('input', e => {
     const i = e.target.closest('input'); if (!i || !st.photo) return;
     st.look ||= { preset: 'clean', strength: DEFAULT_STRENGTH, adj: { ...ZERO_ADJ } };
     st.look.adj = { ...ZERO_ADJ, ...st.look.adj, [i.dataset.k]: Number(i.value) };
+    if (st.look.recipe) { delete st.look.recipe; renderChips(); }
     fine.querySelector(`[data-v="${i.dataset.k}"]`).textContent = i.value;
     changed();
   });

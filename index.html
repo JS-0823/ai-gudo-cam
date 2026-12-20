@@ -116,6 +116,12 @@
         <div id="looks" role="group" aria-label="필름 색감"></div>
         <label id="strength-row"><span>강도</span><input id="strength" type="range" min="0" max="100" step="1" value="80" /><b id="strength-val">80%</b></label>
         <details id="fine"><summary>세부 조정</summary><div id="fine-sliders"></div></details>
+        <button id="recipe-save" class="btn-ghost">＋ 내 레시피 저장</button>
+        <form id="recipe-form" hidden>
+          <input id="recipe-name" maxlength="14" placeholder="이름 (예: 카페 감성)" autocomplete="off" enterkeyhint="done" />
+          <button type="button" id="recipe-cancel" class="btn-ghost">취소</button>
+          <button type="submit" class="btn-accent">저장</button>
+        </form>
       </div>
       <div id="review"></div>
       <div class="sheet-actions">
