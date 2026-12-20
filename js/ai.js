@@ -1,6 +1,6 @@
 // AI 코치 / 사진 평가 — Cloudflare Worker 를 통해 Claude 호출 (API 키는 Worker 에만 있음)
 import { byId } from './patterns.js';
-import { Tracker } from './track.js';
+import { Tracker, judgeAlign } from './track.js';
 
 const DEFAULT_URL = 'https://ai-gudo-cam.sinjisub99.workers.dev';
 const COACH_SIDE = 640;      // AI 에 보내는 사진 긴 변 (작을수록 빨라요)
@@ -10,6 +10,7 @@ const PHONE = {
 };
 // 받침에 따라 을/를
 const obj = w => { const c = (w || '주인공').charCodeAt((w || '주인공').length - 1); return (w || '주인공') + (c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? '을' : '를'); };
+const BREAKDOWN = [['level', '수평'], ['headroom', '여백'], ['placement', '배치'], ['lighting', '빛'], ['distraction', '깔끔함']];
 export const EDIT_KEYS = [['exposure', '노출'], ['highlights', '하이라이트'], ['shadows', '그림자'], ['contrast', '대비'], ['saturation', '채도'], ['warmth', '따뜻함']];
 const MOVE_GLYPH = { ok: '✓', left: '←', right: '→', up: '↑', down: '↓', closer: '+', back: '−', lower: '⤓', higher: '⤒' };
 
@@ -54,14 +55,14 @@ function checkCredit() {
 }
 
 /** Worker 호출 공통 */
-async function callWorker(mode, frame, signal) {
+async function callWorker(mode, frame, signal, extra = {}) {
   if (!cfg.token) throw new AIError('먼저 ⚙︎ 설정에서 앱 비밀번호를 입력해 주세요.', 'no_token');
   let res;
   try {
     res = await fetch(`${cfg.url}/analyze`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-App-Token': cfg.token },
-      body: JSON.stringify({ mode, image: frame.base64, width: frame.width, height: frame.height }),
+      body: JSON.stringify({ mode, image: frame.base64, width: frame.width, height: frame.height, scene_mode: sceneMode(), ...extra }),
       signal,
     });
   } catch (e) {
@@ -85,6 +86,33 @@ export function toFrame(source, sw, sh, maxSide = 1280) {
   return { canvas: c, dataUrl, base64: dataUrl.slice(dataUrl.indexOf(',') + 1), width: c.width, height: c.height };
 }
 
+// ----- 촬영 모드 (원탭 칩) -----
+export const SCENE_MODES = [['auto', '자동'], ['portrait', '인물'], ['food', '카페·음식'], ['landscape', '풍경·여행'], ['night', '야경']];
+const sceneMode = () => localStorage.getItem('scene-mode') || 'auto';
+
+/**
+ * 픽셀 실측 — AI 가 눈대중이 아니라 숫자로 노출·보정을 계산하도록 폰에서 먼저 잰 값
+ *  avgLuma(0~255) · highlightClipPct(>245 비율 %) · shadowClipPct(<12 비율 %) · estimatedWarmth(R-B 평균) · dynamicRange(밝기 1~99% 폭)
+ */
+export function measure(canvas) {
+  const { width: w, height: h } = canvas;
+  const d = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data;
+  const hist = new Uint32Array(256);
+  let sum = 0, hi = 0, lo = 0, rb = 0, n = 0;
+  for (let i = 0; i < d.length; i += 8) {             // 2픽셀마다 (충분히 정확하고 2배 빠름)
+    const r = d[i], g = d[i + 1], b = d[i + 2];
+    const y = (r * 299 + g * 587 + b * 114) / 1000 | 0;
+    hist[y]++; sum += y; rb += r - b; n++;
+    if (y > 245) hi++; else if (y < 12) lo++;
+  }
+  const pct = q => { let acc = 0; for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= n * q) return v; } return 255; };
+  const r1 = v => Math.round(v * 10) / 10;
+  return {
+    avgLuma: Math.round(sum / n), highlightClipPct: r1(hi / n * 100), shadowClipPct: r1(lo / n * 100),
+    estimatedWarmth: Math.round(rb / n), dynamicRange: pct(0.99) - pct(0.01),
+  };
+}
+
 /** 촬영한 사진 AI 평가 */
 export async function reviewPhoto(blob) {
   const bmp = await createImageBitmap(blob);
@@ -101,10 +129,24 @@ export async function reviewPhoto(blob) {
  * 촬영 화면 AI 구도 가이드 — "AI 구도" 버튼을 누르면 한 번 분석해서
  *  구도선 · 피사체 배치(흰 점 → 민트 원, 폰 안에서 실시간 추적) · 줌 영역 · 노출 · 보정 · 한 줄 조언을 보여줘요.
  */
-export function setupAI({ video, toast, onPattern, zoomTo, suggestWide, setExposure }) {
+export function setupAI({ video, toast, onPattern, zoomTo, suggestWide, setExposure, getPose, haptic }) {
   const vf = $('viewfinder'), advice = $('advice'), aim = $('aim'), zf = $('zoomframe'), aiBtn = $('ai-btn'), expo = $('expo');
   const tracker = new Tracker();
-  const g = { busy: false, last: null, aimRaf: 0, lostSince: 0, pos: null, ctrl: null };
+  const g = { busy: false, last: null, aimRaf: 0, lostSince: 0, pos: null, ctrl: null, perfect: false };
+
+  // ----- 촬영 모드 칩 -----
+  const modes = $('modes');
+  const renderModes = () => {
+    modes.innerHTML = SCENE_MODES.map(([id, name]) =>
+      `<button data-id="${id}" class="${id === sceneMode() ? 'on' : ''}" aria-pressed="${id === sceneMode()}">${name}</button>`).join('');
+  };
+  renderModes();
+  modes.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    localStorage.setItem('scene-mode', b.dataset.id);
+    renderModes();
+    if (g.last) setAdvice('', `${b.textContent} 모드`, 'AI 구도를 누르면 이 모드 규칙으로 다시 봐요');
+  });
 
   notify = toast;
   checkCredit();
@@ -120,7 +162,11 @@ export function setupAI({ video, toast, onPattern, zoomTo, suggestWide, setExpos
     const timeout = setTimeout(() => g.ctrl.abort(), 30_000);
     try {
       const frame = toFrame(video, video.videoWidth, video.videoHeight, COACH_SIDE);
-      const r = await callWorker('coach', frame, g.ctrl.signal);
+      // 픽셀 실측 + 폰 자세를 같이 보내기 (추가 호출 없음, 같은 요청에 숫자 몇 개만 더해요)
+      const pose = getPose();
+      const metrics = { ...measure(frame.canvas), pitch: pose?.pitch ?? null, roll: pose?.roll ?? null };
+      const r = await callWorker('coach', frame, g.ctrl.signal, { metrics });
+      r.metrics = metrics;
       g.last = { ...r, thumb: frame.dataUrl };
       show(r, frame);
     } catch (e) {
@@ -184,7 +230,7 @@ export function setupAI({ video, toast, onPattern, zoomTo, suggestWide, setExpos
     };
     g.aimRaf = requestAnimationFrame(tick);
   }
-  function stopAim() { cancelAnimationFrame(g.aimRaf); g.aimRaf = 0; g.pos = null; aim.hidden = true; }
+  function stopAim() { cancelAnimationFrame(g.aimRaf); g.aimRaf = 0; g.pos = null; g.perfect = false; aim.hidden = true; aim.classList.remove('ok', 'perfect'); }
 
   function updateAim(r, pos) {
     const dot = $('aim-dot'), line = $('aim-line');
@@ -205,13 +251,19 @@ export function setupAI({ video, toast, onPattern, zoomTo, suggestWide, setExpos
     drawZoom(r.zoom, pos.x - r.subject.x, pos.y - r.subject.y);   // 줌 영역도 주인공과 함께 움직임
     const k = aim.clientHeight / Math.max(1, aim.clientWidth);
     const dx = r.target.x - pos.x, dy = (r.target.y - pos.y) * k, dist = Math.hypot(dx, dy);
-    const ok = dist < AIM_OK;
-    aim.classList.toggle('ok', ok);
-    if (ok) {
-      // 배치 완료 → 남은 조언(몸 움직임·줌)이 있으면 그걸, 없으면 촬영
-      if (r.move !== 'ok' && !['left', 'right', 'up', 'down'].includes(r.move)) setAdvice(MOVE_GLYPH[r.move], r.headline, r.tip);
-      else if (r.zoom.action === 'in') setAdvice('⤢', `${r.zoom.factor}배 확대하면 더 좋아요`, '노란 틀의 버튼을 누르면 확대돼요');
-      else setAdvice('✓', '지금 찍으세요', r.tip, false, false, true);
+    const roll = getPose()?.roll;
+    const j = judgeAlign(dist, roll, AIM_OK);
+    aim.classList.toggle('ok', j.placed && !j.perfect);
+    aim.classList.toggle('perfect', j.perfect);
+    if (j.perfect && !g.perfect) haptic(25);           // 완벽해지는 순간 한 번만
+    g.perfect = j.perfect;
+    if (j.placed) {
+      // 배치 완료 → 수평 → (남은 몸 움직임·줌 조언은 아래 줄로) → 셔터
+      const extra = r.move !== 'ok' && !['left', 'right', 'up', 'down'].includes(r.move) ? `더 좋게: ${r.headline}`
+        : r.zoom.action === 'in' ? `더 좋게: ${r.zoom.factor}배 확대` : r.tip;
+      if (j.perfect) setAdvice('✓', '완벽해요! 지금 셔터!', extra, false, false, true);
+      else if (j.levelKnown) setAdvice(roll > 0 ? '↺' : '↻', `수평만 맞추면 돼요 (${Math.abs(roll).toFixed(1)}°)`, '가운데 수평선이 초록이 될 때까지 살짝 돌려요');
+      else setAdvice('✓', '지금 찍으세요', extra, false, false, true);
       return;
     }
     // 주인공이 화면에서 오른쪽으로 가야 하면 → 폰은 왼쪽으로
@@ -263,10 +315,15 @@ export function setupAI({ video, toast, onPattern, zoomTo, suggestWide, setExpos
           <div class="ai-scene">${esc(r.scene)}</div>
         </div>
       </div>
+      ${r.distraction_note ? `<p class="warn">⚠ ${esc(r.distraction_note)}</p>` : ''}
+      <div class="bars">${BREAKDOWN.map(([k, n]) => { const it = r.breakdown?.[k] || { s: 0, why: '' }; return `
+        <div class="bar"><span class="bar-name">${n}</span><span class="bar-track"><i style="width:${it.s * 5}%"></i></span><b>${it.s}</b><small>${esc(it.why)}</small></div>`; }).join('')}
+      </div>
       <dl class="ai-list">
         <div><dt>구도</dt><dd><b>${esc(p.name)}</b> ${esc(r.pattern_reason)}</dd></div>
-        <div><dt>배치</dt><dd>${r.has_subject ? `흰 점(${esc(obj(r.subject.label))}) 민트 원으로 옮겨요.` : '뚜렷한 주인공이 없는 장면이에요.'}</dd></div>
+        <div><dt>배치</dt><dd>${r.has_subject ? `흰 점으로 표시한 ${esc(obj(r.subject.label))} 민트 원으로 옮겨요.` : '뚜렷한 주인공이 없는 장면이에요.'}</dd></div>
         <div><dt>줌</dt><dd>${zoomText}</dd></div>
+        ${r.metrics ? `<div><dt>실측</dt><dd class="measured">밝기 ${r.metrics.avgLuma} · 날아감 ${r.metrics.highlightClipPct}% · 뭉개짐 ${r.metrics.shadowClipPct}% · 색온도 ${r.metrics.estimatedWarmth > 0 ? '+' : ''}${r.metrics.estimatedWarmth}${r.metrics.roll != null ? ` · 기울기 ${r.metrics.roll}°` : ''}</dd></div>` : ''}
         <div><dt>노출</dt><dd><b>${r.exposure.ev > 0 ? '+' : r.exposure.ev < 0 ? '−' : '±'}${Math.abs(r.exposure.ev).toFixed(1)} EV</b> ${esc(r.exposure.say)}</dd></div>
         <div><dt>조언</dt><dd><b>${esc(r.headline)}</b> ${esc(r.tip)}</dd></div>
         <div><dt>보정</dt><dd><b>${esc(r.edit.style)}</b>

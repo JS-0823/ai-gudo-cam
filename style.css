@@ -8,6 +8,7 @@
   --mint: #5cf2c4;
   --mint-dim: rgba(92, 242, 196, .18);
   --amber: #ffc46b;
+  --go: #34d378;            /* 정렬 완료 초록 */
   --text: #eaf4ef;
   --muted: #8eab9e;
   --danger: #ff8f8f;
@@ -95,7 +96,12 @@ button:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
 #aim-label { position: absolute; left: 50%; top: 20px; transform: translateX(-50%); white-space: nowrap; font-size: 12px; font-weight: 700;
   color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.8); }
 #aim.ok #aim-ring { background: rgba(92, 242, 196, .35); transform: translate(-50%, -50%) scale(1.08); }
-#aim.ok #aim-line { display: none; }
+#aim.ok #aim-line, #aim.perfect #aim-line { display: none; }
+/* 정렬 완료(배치 + 수평 ±1.5°): 초록 원 + 펄스 */
+#aim.perfect #aim-ring { border-color: var(--go); background: rgba(52, 211, 120, .38); transform: translate(-50%, -50%) scale(1.08);
+  animation: perfect 1s var(--ease) infinite; }
+#aim.perfect #aim-ring::after { background: var(--go); }
+@keyframes perfect { 0% { box-shadow: 0 0 0 0 rgba(52, 211, 120, .7); } 100% { box-shadow: 0 0 0 18px rgba(52, 211, 120, 0); } }
 
 /* 3) 줌 — 호박색 모서리 틀: 여기까지만 담으면 좋아요 */
 #zoomframe { position: absolute; pointer-events: none; transition: left .08s linear, top .08s linear; }
@@ -160,6 +166,13 @@ button:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
 #flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; transition: opacity .2s; }
 #flash.on { opacity: .85; transition: none; }
 
+/* 촬영 모드 칩 — 한 줄, 넘치면 옆으로 밀기 */
+#modes { display: flex; gap: 6px; padding: 10px 14px 0; overflow-x: auto; scrollbar-width: none; justify-content: center; }
+#modes::-webkit-scrollbar { display: none; }
+#modes button { flex: none; height: 30px; padding: 0 12px; border-radius: 999px; font-size: 13px; font-weight: 600; color: var(--muted);
+  box-shadow: inset 0 0 0 1px var(--line); }
+#modes button.on { color: #03140d; background: var(--text); box-shadow: none; font-weight: 750; }
+
 /* 렌즈 — 아이폰 카메라처럼 셔터 위 */
 #lens { display: flex; justify-content: center; gap: 4px; margin: 10px auto 0; padding: 4px; border-radius: 999px; background: var(--surface); }
 #lens button { min-width: 42px; height: 32px; padding: 0 9px; border-radius: 999px; color: var(--muted); font-size: 13px; font-weight: 700; }
@@ -216,6 +229,18 @@ button:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
 .field input { width: 100%; padding: 13px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg);
   color: var(--text); font-size: 16px; /* 16px 미만이면 iOS 가 확대 */ }
 .field input:focus { outline: none; border-color: var(--mint); }
+
+/* 세부 채점 막대 */
+.warn { margin: 12px 0 0; padding: 10px 12px; border-radius: 12px; background: rgba(255, 196, 107, .12); color: var(--amber); font-size: 14px; font-weight: 600; }
+.bars { display: grid; gap: 9px; margin: 14px 0 4px; }
+.bar { display: grid; grid-template-columns: 44px 1fr 24px; grid-template-rows: auto auto; column-gap: 10px; align-items: center; }
+.bar-name { font-size: 13px; color: var(--muted); font-weight: 600; }
+.bar-track { height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+.bar-track i { display: block; height: 100%; border-radius: 3px; background: var(--text); }
+.bar b { font-size: 14px; text-align: right; }
+.bar small { grid-column: 2 / 4; font-size: 12px; color: var(--muted); margin-top: 2px; }
+.bar small:empty { display: none; }
+.measured { font-size: 13.5px !important; color: var(--muted); }
 
 /* 보정 레시피 */
 .recipe { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 10px 0 8px; }

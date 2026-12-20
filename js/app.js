@@ -10,7 +10,7 @@ const video = $('video'), viewfinder = $('viewfinder'), stage = $('stage');
 const state = {
   stream: null,
   pattern: localStorage.getItem('pattern') || 'thirds',
-  tilt: 0, motionOn: false, flat: false,
+  tilt: 0, pitch: 0, motionOn: false, orientOn: false, flat: false,
   current: null,      // 지금 보고 있는 사진 { id, blob, time, review }
   currentUrl: null,
 };
@@ -200,11 +200,19 @@ function listenMotion() {
     state.motionOn = true;
     $('motion-btn').hidden = true;
     state.flat = Math.abs(g.z) > 8.5;                         // 바닥과 평행(탑뷰)
+    // 앞뒤 기울기(pitch): 0° = 폰을 똑바로 세움, ±90° = 바닥과 평행 (기울기 센서가 따로 안 오면 이 값 사용)
+    if (!state.orientOn) state.pitch = Math.atan2(g.z, Math.hypot(g.x, g.y)) * 180 / Math.PI;
     const ang = Math.atan2(g.x, g.y) * 180 / Math.PI;         // 화면 평면에서 중력 방향
     const dev = ang - Math.round(ang / 90) * 90;              // 가장 가까운 90° 기준 편차
     state.tilt += (dev - state.tilt) * 0.25;
   });
 }
+// DeviceOrientation 이 오면 앞뒤 기울기는 그 값(beta)을 사용 — 세로로 똑바로 들면 beta ≈ 90°
+window.addEventListener('deviceorientation', e => {
+  if (e.beta == null) return;
+  state.orientOn = true;
+  state.pitch = e.beta - 90;
+});
 $('motion-btn').addEventListener('click', () => requestMotion(false));
 (function renderLevel() {
   const el = $('level');
@@ -386,6 +394,10 @@ function toast(msg, ms = 2200) {
 
 const ai = setupAI({
   video, toast,
+  // 지금 폰 자세 (AI 에 실측값으로 보내고, 정렬 완료 판정에 씀). 센서가 없으면 null
+  getPose: () => (state.motionOn ? { pitch: Math.round(state.pitch * 10) / 10, roll: Math.round(state.tilt * 10) / 10 } : null),
+  // 햅틱 (아이폰 Safari 는 진동 API 를 지원하지 않아 조용히 넘어가요)
+  haptic: ms => { try { navigator.vibrate?.(ms); } catch {} },
   // AI 노출값: 카메라가 노출 보정을 지원하면 바로 적용
   setExposure: ev => {
     const track = state.stream?.getVideoTracks()[0];

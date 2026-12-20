@@ -76,3 +76,12 @@ export class Tracker {
     return st / (Math.sqrt(varP) * n);
   }
 }
+
+// 정렬 판정 — 흰 점이 민트 원 안(dist < okDist)이고, 수평 오차가 ±1.5° 이내면 "완벽"
+export const LEVEL_OK_DEG = 1.5;
+export function judgeAlign(dist, roll, okDist) {
+  const placed = dist < okDist;
+  const levelKnown = roll != null && Number.isFinite(roll);
+  const level = levelKnown && Math.abs(roll) <= LEVEL_OK_DEG;
+  return { placed, levelKnown, level, perfect: placed && level };
+}

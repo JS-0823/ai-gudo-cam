@@ -16,16 +16,28 @@ const PATTERN_ENUM = Object.keys(PATTERNS);
 const PATTERN_LIST = Object.entries(PATTERNS).map(([id, name]) => `${id}=${name}`).join(', ');
 
 // 촬영 화면 자동 가이드: 구도선 · 피사체 배치 · 줌 · 한 줄 조언을 한 번에 (짧게 받아서 빠르게)
+const BREAKDOWN_KEYS = ['level', 'headroom', 'placement', 'lighting', 'distraction'];
+const BREAKDOWN_DESC = {
+  level: '수평·수직이 반듯한가', headroom: '머리 위·가장자리 여백이 알맞은가 (인물이 아니면 주제 주변 여유)',
+  placement: '주인공이 구도의 힘점에 있는가', lighting: '노출·빛 방향·색이 좋은가', distraction: '방해 요소가 없을수록 높게',
+};
+const ITEM = d => ({ type: 'object', additionalProperties: false, required: ['s', 'why'], description: d,
+  properties: { s: { type: 'integer', description: '0-20' }, why: { type: 'string' } } });
 const MOVES = ['ok', 'left', 'right', 'up', 'down', 'closer', 'back', 'lower', 'higher'];
 const PT = { type: 'object', additionalProperties: false, required: ['x', 'y'], properties: { x: { type: 'integer' }, y: { type: 'integer' } } };
 const COACH_SCHEMA = {
   type: 'object', additionalProperties: false,
-  required: ['scene', 'pattern', 'pattern_reason', 'score', 'has_subject', 'subject', 'target', 'zoom', 'move', 'headline', 'tip', 'exposure', 'edit'],
+  required: ['scene', 'pattern', 'pattern_reason', 'breakdown', 'distraction_note', 'has_subject', 'subject', 'target', 'zoom', 'move', 'headline', 'tip', 'exposure', 'edit'],
   properties: {
     scene: { type: 'string', description: '장면 이름, 10자 이내 (예: 해변 풍경, 카페 인물)' },
     pattern: { type: 'string', enum: PATTERN_ENUM, description: '이 장면에 가장 어울리는 구도' },
     pattern_reason: { type: 'string', description: '그 구도를 고른 이유, 40자 이내' },
-    score: { type: 'integer', description: '지금 화면 그대로 찍었을 때의 점수 0-100' },
+    breakdown: {
+      type: 'object', additionalProperties: false, required: BREAKDOWN_KEYS,
+      description: '세부 채점 (CADB 기준, 각 항목 0-20점, 합계가 총점). why 는 근거 18자 이내',
+      properties: Object.fromEntries(BREAKDOWN_KEYS.map(k => [k, ITEM(BREAKDOWN_DESC[k])])),
+    },
+    distraction_note: { type: 'string', description: '프레임 안 방해 요소(쓰레기통·기둥·머리 위 전선·잘린 사람 등) 한 줄 경고, 24자 이내. 없으면 빈 문자열' },
     has_subject: { type: 'boolean', description: '자리를 옮겨야 할 뚜렷한 주인공(사람, 사물, 건물, 해 등)이 있으면 true' },
     subject: {
       type: 'object', additionalProperties: false, required: ['label', 'x', 'y'],
@@ -76,7 +88,38 @@ const REVIEW_SCHEMA = {
 const COMMON = `당신은 스마트폰 사진 촬영을 코치하는 전문 사진작가입니다. 친근한 한국어 존댓말로, 짧고 실용적으로 쓰세요.
 구도는 다음 목록에서만 고르세요: ${PATTERN_LIST}.`;
 
-const coachPrompt = (w, h) => `${COMMON}
+// 촬영 모드별 금기·우선 규칙 (앱의 모드 칩)
+const MODE_RULES = {
+  auto: '장면을 보고 인물·음식·풍경·야경 중 알맞은 규칙을 스스로 적용하세요.',
+  portrait: `[인물 모드]
+- 관절(목·손목·무릎·발목)에서 프레임이 잘리면 안 됩니다. 잘리면 headroom/placement 를 깎고 headline 으로 바로잡으세요.
+- 시선·몸이 향하는 쪽에 여백을 두세요 (시선 반대쪽이 더 비면 감점).
+- 눈높이를 위쪽 1/3선에 두는 것이 기본입니다. target 은 얼굴(눈) 중심 기준.
+- 머리 뒤에서 기둥·나무·전선이 솟아 보이면 distraction_note 로 경고하세요.`,
+  food: `[카페·음식 모드]
+- 접시가 평평하고 위에서 볼 게 많으면 탑뷰(90°), 높이·층·음료가 있으면 45°를 권하세요. headline 에 각도를 쓰세요.
+- 주인공 접시는 중앙 또는 소품과 삼각 구도로.
+- 폰·손의 그림자가 음식을 가리면 distraction_note 로 경고하고 tip 에서 창 쪽 빛을 권하세요.`,
+  landscape: `[풍경·여행 모드]
+- 수평선은 위나 아래 1/3선에 (하늘이 좋으면 아래, 땅·물이 좋으면 위). 가운데 수평선은 감점.
+- 전경·중경·원경이 겹치게 해서 깊이를 만드세요. 전경이 없으면 낮게 앉기를 권하세요.
+- 멀리 있는 산·건물을 크게 쌓아 보이려면 "한 발 뒤로 가서 2배 줌" 같은 렌즈 압축 팁을 tip 에 주세요.`,
+  night: `[야경 모드]
+- 간판·가로등 하이라이트가 하얗게 날아가지 않는 것이 최우선입니다. 하이라이트 클리핑이 있으면 EV 를 반드시 음수로.
+- 어두운 부분은 보정 그림자로 올리고, 노이즈를 생각해 과하게 밝히지 마세요.
+- 흔들림을 막도록 폰을 벽·난간에 기대라고 권하세요.`,
+};
+const SCENE_MODES = Object.keys(MODE_RULES);
+
+// 폰이 미리 잰 픽셀 실측값 → 프롬프트 문장
+function metricsText(m) {
+  if (!m) return '실측값 없음 (화면을 보고 판단하세요).';
+  const pose = m.roll == null ? '기울기 센서 없음' : `좌우 기울기(roll) ${m.roll}°, 앞뒤 기울기(pitch) ${m.pitch}°`;
+  return `평균 밝기 ${m.avgLuma}/255, 하이라이트 클리핑(>245) ${m.highlightClipPct}%, 섀도 클리핑(<12) ${m.shadowClipPct}%,
+색온도 지표(R-B 평균) ${m.estimatedWarmth} (양수=따뜻, 음수=차가움), 다이내믹 레인지(밝기 1~99% 폭) ${m.dynamicRange}/255, ${pose}.`;
+}
+
+const coachPrompt = (w, h, sceneMode, m) => `${COMMON}
 이미지는 사용자가 아이폰 카메라로 지금 보고 있는 미리보기 화면(${w}x${h} 픽셀)이며, 아직 촬영 전입니다.
 당신은 촬영 현장 옆에 서 있는 사진작가처럼 네 가지를 동시에 안내합니다.
 1) 구도: 장면에 가장 어울리는 구도 하나.
@@ -84,9 +127,21 @@ const coachPrompt = (w, h) => `${COMMON}
 3) 줌: 불필요한 배경이 많으면 in 과 담아야 할 영역, 주인공이나 풍경이 잘리면 out, 아니면 keep.
 4) 조언: headline 은 지금 가장 효과 큰 행동 하나, tip 은 빛·색감 조언 하나.
 5) 노출: 찍기 전에 맞출 EV 값. 6) 보정: 찍은 뒤 사진 앱 편집값(과하지 않게, 보통 ±40 이내).
-폰 방향 주의: 폰을 왼쪽으로 돌리면 화면 속 주인공은 오른쪽으로 움직여요. 모든 글은 짧고 쉬운 존댓말로.`;
+폰 방향 주의: 폰을 왼쪽으로 돌리면 화면 속 주인공은 오른쪽으로 움직여요. 모든 글은 짧고 쉬운 존댓말로.
 
-const reviewPrompt = (w, h) => `${COMMON}
+${MODE_RULES[sceneMode]}
+
+[폰이 직접 잰 실측값]
+${metricsText(m)}
+노출 EV(-2~+2)와 보정값 6개는 눈대중이 아니라 반드시 이 실측값을 근거로 계산하세요.
+- 하이라이트 클리핑이 1%를 넘으면 EV 는 음수, 보정 하이라이트도 음수.
+- 섀도 클리핑이 크면 보정 그림자를 양수로.
+- 평균 밝기 110~140 이 적정. 너무 낮으면 EV 양수(단, 하이라이트 클리핑이 있으면 0 이하).
+- R-B 지표가 +25 이상이면 따뜻함을 줄이고, -15 이하면 따뜻함을 올리세요.
+- 세부 채점 level 은 roll 값을 근거로 (0° 근처 20점).`;
+
+const reviewPrompt = (w, h, sceneMode) => `${COMMON}
+${MODE_RULES[sceneMode]}
 이미지는 사용자가 아이폰으로 방금 찍은 사진(${w}x${h})입니다. 포트폴리오에 넣기 전에 평가해 주세요.
 점수는 냉정하게 매기되(보통 사진은 50-70점), 좋은 점을 먼저 인정하고 다음 촬영에 바로 쓸 수 있는 개선점을 주세요.`;
 
@@ -123,6 +178,8 @@ export default {
     try { body = await request.json(); } catch { return json({ error: '요청 형식이 잘못됐어요.' }, 400); }
     const { image } = body;
     const mode = body.mode === 'review' ? 'review' : 'coach';
+    const sceneMode = SCENE_MODES.includes(body.scene_mode) ? body.scene_mode : 'auto';
+    const metrics = cleanMetrics(body.metrics);
     const w = Math.round(Number(body.width)), h = Math.round(Number(body.height));
     if (typeof image !== 'string' || image.length < 100 || image.length > MAX_IMAGE_CHARS || !/^[A-Za-z0-9+/=]+$/.test(image)) {
       return json({ error: '이미지가 없거나 너무 커요.' }, 400);
@@ -145,7 +202,7 @@ export default {
           role: 'user',
           content: [
             { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image } },
-            { type: 'text', text: mode === 'review' ? reviewPrompt(w, h) : coachPrompt(w, h) },
+            { type: 'text', text: mode === 'review' ? reviewPrompt(w, h, sceneMode) : coachPrompt(w, h, sceneMode, metrics) },
           ],
         }],
       });
@@ -171,7 +228,7 @@ export default {
     } catch {
       return json({ error: 'AI 답변을 읽지 못했어요. 다시 시도해 주세요.' }, 502);
     }
-    if (mode === 'coach') normalizePoints(result, w, h);
+    if (mode === 'coach') { normalizePoints(result, w, h); applyMetrics(result, metrics); }
     return json({ result, usage: { cost_usd: costUsd(res.usage) } });
   },
 };
@@ -181,6 +238,38 @@ export default {
 function costUsd(u = {}) {
   const input = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) * 1.25 + (u.cache_read_input_tokens || 0) * 0.1;
   return Number(((input * 0.10 + (u.output_tokens || 0) * 0.50) / 1e6).toFixed(6));
+}
+
+// 앱이 보낸 실측값 검증 (숫자만, 범위 밖은 자르기)
+function cleanMetrics(m) {
+  if (!m || typeof m !== 'object') return null;
+  const n = (v, lo, hi, d = 1) => (Number.isFinite(Number(v)) ? Math.round(Math.min(hi, Math.max(lo, Number(v))) * 10 ** d) / 10 ** d : null);
+  const out = {
+    avgLuma: n(m.avgLuma, 0, 255, 0), highlightClipPct: n(m.highlightClipPct, 0, 100), shadowClipPct: n(m.shadowClipPct, 0, 100),
+    estimatedWarmth: n(m.estimatedWarmth, -255, 255, 0), dynamicRange: n(m.dynamicRange, 0, 255, 0),
+    pitch: n(m.pitch, -180, 180), roll: n(m.roll, -180, 180),
+  };
+  return out.avgLuma === null ? null : out;
+}
+
+// 세부 채점 합 = 총점, 실측값으로 AI 답을 한 번 더 바로잡기 (전문가 규칙)
+function applyMetrics(r, m) {
+  const b = r.breakdown || {};
+  for (const k of BREAKDOWN_KEYS) {
+    const it = b[k] || {};
+    b[k] = { s: Math.round(Math.min(20, Math.max(0, Number(it.s) || 0))), why: String(it.why || '').slice(0, 40) };
+  }
+  if (m && m.roll != null) {                       // 수평은 센서가 더 정확
+    const s = Math.round(Math.max(0, 20 - Math.abs(m.roll) * 3));
+    b.level = { s, why: Math.abs(m.roll) <= 1.5 ? '수평이 반듯해요' : `${Math.abs(m.roll).toFixed(1)}° 기울었어요` };
+  }
+  r.breakdown = b;
+  r.score = BREAKDOWN_KEYS.reduce((a, k) => a + b[k].s, 0);
+  r.distraction_note = String(r.distraction_note || '').slice(0, 60);
+  // 하이라이트가 3% 넘게 날아갔는데 EV 를 안 내렸으면 → 클리핑 양에 맞춰 강제로 내리기 (야경 간판·하늘 보호)
+  if (m && m.highlightClipPct > 3 && r.exposure.ev > -0.3) r.exposure.ev = -Math.min(1.5, 0.3 + m.highlightClipPct / 10);
+  if (m && m.highlightClipPct > 1 && r.edit.highlights > 0) r.edit.highlights = -Math.abs(r.edit.highlights);
+  r.exposure.ev = Math.round(Math.min(2, Math.max(-2, r.exposure.ev)) * 10) / 10;
 }
 
 // 픽셀 좌표 → 0~1 비율 (앱 화면 크기와 무관하게)
