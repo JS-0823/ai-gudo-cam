@@ -1,353 +1,190 @@
-import { NEUTRAL, PRESETS, aiFilter, lerpFilter, applyPreview, applyPixels } from './filters.js';
-import { SAMPLE_W, SAMPLE_H, analyzeColor, regionLuma, colorTips } from './color.js';
-import { SCENES, GRID_MODES, GRID_LABEL, computeGuide, drawOverlay } from './composition.js';
-import { savePhoto, listPhotos, deletePhoto, exportPhoto } from './gallery.js';
-import { analyzeWithClaude } from './claude.js';
-
+// AI 구도캠 — 1단계: 후면 카메라 + 삼분할 격자 + 수평계 + 촬영·저장
 const $ = id => document.getElementById(id);
-const video = $('video'), tint = $('tint'), overlay = $('overlay'), octx = overlay.getContext('2d');
-const sample = document.createElement('canvas'); sample.width = SAMPLE_W; sample.height = SAMPLE_H;
-const sctx = sample.getContext('2d', { willReadFrequently: true });
+const video = $('video'), viewfinder = $('viewfinder'), stage = $('stage');
 
-const opts = {
-  vibrate: localStorage.getItem('opt-vibrate') !== '0',
-  boxes: localStorage.getItem('opt-boxes') === '1',
-  share: localStorage.getItem('opt-share') === '1',
-  key: localStorage.getItem('opt-key') || '',
-};
-
-const S = {
-  stream: null, facing: 'environment', mirror: false,
-  gridMode: localStorage.getItem('grid') || 'auto',
-  filter: 'none', curF: { ...NEUTRAL }, customF: null,
-  model: null, dets: [], color: null, backlit: false,
-  motion: { available: false, tilt: 0, flat: false },
-  guide: null, wasGood: false, score: 0,
-  msg: '', msgCandidate: '', msgCount: 0, colorTip: '',
+const state = {
+  stream: null,
+  grid: localStorage.getItem('grid') !== 'off',
+  tilt: 0,            // 화면 평면 기준 기울기(°)
+  motionOn: false,
+  flat: false,        // 폰을 바닥과 평행하게 든 상태 (탑뷰)
+  lastFile: null,     // 마지막 촬영 사진 (File)
+  lastUrl: null,
 };
 
 // ---------- 시작 ----------
 $('start-btn').addEventListener('click', async () => {
-  $('start-hint').textContent = '카메라를 켜는 중…';
-  await requestMotion();
+  const hint = $('start-hint');
+  hint.textContent = '';
+  // 기울기 센서 권한은 반드시 탭 이벤트 안에서 먼저 요청 (iOS 규칙)
+  const motionReq = requestMotion();
   try {
     await startCamera();
   } catch (e) {
     console.error(e);
-    $('start-hint').textContent = location.protocol !== 'https:' && location.hostname !== 'localhost'
-      ? 'HTTPS 주소에서만 카메라를 쓸 수 있어요' : '카메라 권한이 거부됐어요. 브라우저 설정에서 허용해주세요';
+    hint.textContent = !window.isSecureContext
+      ? 'HTTPS 주소에서만 카메라를 쓸 수 있어요.'
+      : e.name === 'NotAllowedError'
+        ? '카메라 권한이 거부됐어요. 설정 > Safari > 카메라 에서 허용해 주세요.'
+        : `카메라를 켤 수 없어요 (${e.name})`;
     return;
   }
+  await motionReq;
   $('start-screen').hidden = true;
   $('camera-screen').hidden = false;
-  resize();
-  setGuideText('AI 모델 불러오는 중…');
-  loadModel();
-  detectLoop(); colorLoop(); setInterval(tick, 120);
-  refreshThumb();
+  layout();
 });
 
 async function startCamera() {
-  S.stream?.getTracks().forEach(t => t.stop());
-  S.stream = await navigator.mediaDevices.getUserMedia({
-    audio: false,
-    video: { facingMode: { ideal: S.facing }, width: { ideal: 3840 }, height: { ideal: 2160 } },
-  });
-  video.srcObject = S.stream;
-  await video.play();
-  const settings = S.stream.getVideoTracks()[0].getSettings();
-  S.mirror = (settings.facingMode || S.facing) === 'user';
-  for (const el of [video, tint, overlay]) el.classList.toggle('mirror', S.mirror);
-}
-
-async function loadModel() {
+  state.stream?.getTracks().forEach(t => t.stop());
+  const base = { width: { ideal: 4032 }, height: { ideal: 3024 } };
   try {
-    if (!window.cocoSsd) throw new Error('coco-ssd 스크립트 로드 실패');
-    S.model = await window.cocoSsd.load({ base: 'lite_mobilenet_v2' });
+    state.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...base, facingMode: { exact: 'environment' } } });
   } catch (e) {
-    console.warn('객체 인식 모델을 불러오지 못했어요. 색감/풍경 모드로 동작합니다.', e);
-    toast('AI 객체 인식을 불러오지 못했어요\n(풍경·색감 분석만 동작)');
+    if (e.name === 'NotAllowedError') throw e;
+    // 후면 카메라가 없는 기기(PC 등)에서는 아무 카메라나
+    state.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...base, facingMode: 'environment' } });
   }
+  video.srcObject = state.stream;
+  await video.play();
+  video.addEventListener('resize', layout);
 }
 
-// ---------- 화면 좌표 매핑 (object-fit: cover) ----------
-function viewMap() {
+// 앱이 백그라운드에 갔다 돌아오면 iOS가 카메라를 끊는 경우가 있어 다시 연결
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !state.stream) return;
+  const live = state.stream.getVideoTracks().some(t => t.readyState === 'live');
+  if (!live) startCamera().catch(() => toast('카메라를 다시 켜려면 앱을 새로 열어주세요'));
+  else video.play().catch(() => {});
+});
+
+// ---------- 뷰파인더 크기: 영상 비율 그대로 → 격자 = 실제 사진의 삼분할 ----------
+function layout() {
   const vw = video.videoWidth, vh = video.videoHeight;
-  const W = overlay.clientWidth, H = overlay.clientHeight;
-  if (!vw || !vh || !W || !H) return null;
-  const scale = Math.max(W / vw, H / vh);
-  const sw = W / scale, sh = H / scale;
-  return { sx: (vw - sw) / 2, sy: (vh - sh) / 2, sw, sh, vw, vh };
+  if (!vw || !vh) return;
+  const W = stage.clientWidth, H = stage.clientHeight;
+  const a = vw / vh;
+  let w = W, h = W / a;
+  if (h > H) { h = H; w = H * a; }
+  viewfinder.style.width = `${Math.round(w)}px`;
+  viewfinder.style.height = `${Math.round(h)}px`;
 }
+window.addEventListener('resize', layout);
 
-function resize() {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  overlay.width = overlay.clientWidth * dpr;
-  overlay.height = overlay.clientHeight * dpr;
+// ---------- 삼분할 격자 ----------
+function renderGrid() {
+  $('grid').classList.toggle('off', !state.grid);
+  $('grid-btn').setAttribute('aria-pressed', String(state.grid));
+  $('grid-btn').textContent = state.grid ? '격자 켜짐' : '격자 꺼짐';
 }
-window.addEventListener('resize', resize);
+$('grid-btn').addEventListener('click', () => {
+  state.grid = !state.grid;
+  localStorage.setItem('grid', state.grid ? 'on' : 'off');
+  renderGrid();
+});
+renderGrid();
 
-// ---------- 객체 인식 루프 ----------
-const iou = (a, b) => {
-  const x0 = Math.max(a.x, b.x), y0 = Math.max(a.y, b.y);
-  const x1 = Math.min(a.x + a.w, b.x + b.w), y1 = Math.min(a.y + a.h, b.y + b.h);
-  const inter = Math.max(0, x1 - x0) * Math.max(0, y1 - y0);
-  return inter / (a.w * a.h + b.w * b.h - inter || 1);
-};
-
-async function detectLoop() {
-  const m = viewMap();
-  if (S.model && m && !document.hidden) {
-    try {
-      const raw = await S.model.detect(video, 10, 0.4);
-      const next = [];
-      for (const r of raw) {
-        let [x, y, w, h] = r.bbox;
-        let nx = (x - m.sx) / m.sw, ny = (y - m.sy) / m.sh, nw = w / m.sw, nh = h / m.sh;
-        const x0 = Math.max(0, nx), y0 = Math.max(0, ny);
-        const x1 = Math.min(1, nx + nw), y1 = Math.min(1, ny + nh);
-        if (x1 - x0 < 0.02 || y1 - y0 < 0.02) continue; // 화면 밖
-        const d = { cls: r.class, score: r.score, x: x0, y: y0, w: x1 - x0, h: y1 - y0, seen: 0 };
-        // 이전 프레임과 매칭해 부드럽게
-        const prev = S.dets.find(p => p.cls === d.cls && iou(p, d) > 0.3);
-        if (prev) for (const k of ['x', 'y', 'w', 'h']) d[k] = prev[k] + (d[k] - prev[k]) * 0.55;
-        next.push(d);
-      }
-      // 잠깐 놓친 객체는 몇 프레임 유지 (깜빡임 방지)
-      for (const p of S.dets) if (!next.some(n => n.cls === p.cls && iou(n, p) > 0.3) && p.seen < 2) next.push({ ...p, seen: p.seen + 1 });
-      S.dets = next.sort((a, b) => b.w * b.h - a.w * a.h);
-    } catch (e) { console.warn(e); }
-  }
-  setTimeout(detectLoop, 200);
-}
-
-// ---------- 색감 분석 루프 ----------
-function colorLoop() {
-  const m = viewMap();
-  if (m && !document.hidden) {
-    sctx.drawImage(video, m.sx, m.sy, m.sw, m.sh, 0, 0, SAMPLE_W, SAMPLE_H);
-    const d = sctx.getImageData(0, 0, SAMPLE_W, SAMPLE_H).data;
-    S.color = analyzeColor(d);
-    const subj = S.guide?.subject;
-    S.backlit = !!subj && S.color.clipHigh > 0.04 && regionLuma(d, subj) < S.color.luma - 30;
-    S.colorTip = colorTips(S.color, S.guide?.scene || 'object', S.backlit);
-    $('palette').innerHTML = S.color.palette.map(c => `<span style="background:rgb(${c.join(',')})"></span>`).join('');
-    $('color-tip').textContent = S.colorTip;
-  }
-  setTimeout(colorLoop, 500);
-}
-
-// ---------- 메인 틱 ----------
-function tick() {
-  if (document.hidden) return;
-  const g = computeGuide({ dets: S.dets, color: S.color, motion: S.motion, mirror: S.mirror, gridMode: S.gridMode });
-  S.guide = g;
-
-  // 장면 / 그리드 라벨
-  const sc = SCENES[g.scene];
-  $('scene-icon').textContent = sc.icon;
-  $('scene-name').textContent = S.model || g.scene === 'landscape' || g.scene === 'night' ? sc.name : '분석 중…';
-  $('grid-label').textContent = S.gridMode === 'auto' ? `AI·${GRID_LABEL[g.mode]}` : GRID_LABEL[S.gridMode];
-
-  // 메시지 깜빡임 방지: 같은 메시지가 3틱 연속이면 반영
-  if (g.msg === S.msgCandidate) S.msgCount++; else { S.msgCandidate = g.msg; S.msgCount = 0; }
-  if (S.msgCount === 2 || (!S.msg && g.msg)) setGuideText(g.msg, g.good);
-
-  if (g.good && !S.wasGood && S.msgCount >= 2 && opts.vibrate) navigator.vibrate?.(35);
-  if (S.msgCount >= 2) S.wasGood = g.good;
-  $('shutter').classList.toggle('good', S.wasGood);
-
-  S.score += (g.score - S.score) * 0.25;
-  $('score').textContent = Math.round(S.score);
-
-  // AI 필터는 천천히 따라감
-  let target = S.filter === 'ai' ? aiFilter(g.scene, S.color)
-    : S.filter === 'claude' && S.customF ? S.customF : PRESETS[S.filter] || NEUTRAL;
-  S.curF = lerpFilter(S.curF, target, 0.2);
-  applyPreview(S.curF, video, tint);
-
-  // 수평계
-  const lv = $('level');
-  lv.classList.toggle('hidden', !S.motion.available || S.motion.flat);
-  lv.classList.toggle('ok', Math.abs(S.motion.tilt) < 1.5);
-  $('level-line').style.transform = `rotate(${S.motion.tilt.toFixed(1)}deg)`;
-  $('level-text').textContent = `${Math.abs(S.motion.tilt).toFixed(0)}°`;
-
-  drawOverlay(octx, overlay.width, overlay.height, g, {
-    dpr: overlay.width / (overlay.clientWidth || 1), gridMode: S.gridMode, showBoxes: opts.boxes,
-  });
-}
-
-function setGuideText(text, good = false) {
-  S.msg = text;
-  $('guide-text').textContent = text;
-  $('guide-bubble').classList.toggle('good', good);
-}
-
-// ---------- 기울기 센서 ----------
+// ---------- 수평계 ----------
 async function requestMotion() {
   try {
     if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
-      if (await DeviceMotionEvent.requestPermission() !== 'granted') return;
+      const r = await DeviceMotionEvent.requestPermission();
+      if (r !== 'granted') { toast('수평계를 쓰려면 동작 센서 권한을 허용해 주세요'); return; }
     }
-  } catch { return; }
-  window.addEventListener('devicemotion', e => {
-    const g = e.accelerationIncludingGravity;
-    if (!g || g.x === null) return;
-    S.motion.available = true;
-    const flat = Math.abs(g.z) > 8.3;
-    // 화면 평면에서의 회전각 → 가장 가까운 90° 기준 편차 (세로/가로, iOS/Android 부호 차이 모두 처리)
-    const ang = Math.atan2(g.x, g.y) * 180 / Math.PI;
-    const dev = ang - Math.round(ang / 90) * 90;
-    S.motion.tilt += (dev - S.motion.tilt) * 0.2;
-    S.motion.flat = flat;
-  });
+  } catch (e) { console.warn(e); return; }
+  window.addEventListener('devicemotion', onMotion);
 }
+
+function onMotion(e) {
+  const g = e.accelerationIncludingGravity;
+  if (!g || g.x == null || g.y == null) return;
+  state.motionOn = true;
+  // 화면과 수직(폰을 바닥과 평행)에 가까우면 좌우 기울기가 의미 없음
+  state.flat = Math.abs(g.z) > 8.5;
+  // 중력 방향의 화면 평면 각도 → 가장 가까운 90° 기준 편차
+  // (세로/가로로 들어도, iOS/Android 부호가 반대여도 같은 결과)
+  const ang = Math.atan2(g.x, g.y) * 180 / Math.PI;
+  const dev = ang - Math.round(ang / 90) * 90;
+  state.tilt += (dev - state.tilt) * 0.25;   // 떨림 완화
+}
+
+function renderLevel() {
+  const el = $('level');
+  el.hidden = !state.motionOn || state.flat;
+  if (!el.hidden) {
+    const t = state.tilt;
+    $('level-line').style.transform = `rotate(${t.toFixed(2)}deg)`;
+    $('level-text').textContent = `${Math.abs(t) < 0.5 ? 0 : Math.abs(t).toFixed(0)}°`;
+    el.classList.toggle('ok', Math.abs(t) < 1);
+  }
+  requestAnimationFrame(renderLevel);
+}
+requestAnimationFrame(renderLevel);
 
 // ---------- 촬영 ----------
 $('shutter').addEventListener('click', capture);
+
 async function capture() {
-  const m = viewMap(); if (!m) return;
-  const flash = $('flash'); flash.classList.add('on'); setTimeout(() => flash.classList.remove('on'), 80);
-  const maxSide = 4096, k = Math.min(1, maxSide / Math.max(m.sw, m.sh));
-  const cw = Math.round(m.sw * k), ch = Math.round(m.sh * k);
-  const c = document.createElement('canvas'); c.width = cw; c.height = ch;
-  const cx = c.getContext('2d', { willReadFrequently: true });
-  if (S.mirror) { cx.translate(cw, 0); cx.scale(-1, 1); }
-  cx.drawImage(video, m.sx, m.sy, m.sw, m.sh, 0, 0, cw, ch);
-  cx.setTransform(1, 0, 0, 1, 0, 0);
-  applyPixels(cx, cw, ch, S.curF);
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw) return;
+  const flash = $('flash');
+  flash.classList.add('on'); setTimeout(() => flash.classList.remove('on'), 60);
+
+  const c = document.createElement('canvas');
+  c.width = vw; c.height = vh;
+  c.getContext('2d').drawImage(video, 0, 0, vw, vh);
   const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92));
-  await savePhoto(blob, { scene: S.guide?.scene, score: Math.round(S.score), filter: S.filter });
-  refreshThumb();
-  toast(`저장됨 · 구도 ${Math.round(S.score)}점`);
-  if (opts.share) exportPhoto(blob);
+  if (!blob) { toast('사진을 만들 수 없어요'); return; }
+
+  const name = `AIgudo_${stamp()}.jpg`;
+  state.lastFile = new File([blob], name, { type: 'image/jpeg' });
+  if (state.lastUrl) URL.revokeObjectURL(state.lastUrl);
+  state.lastUrl = URL.createObjectURL(blob);
+  $('thumb').src = state.lastUrl;
+  openPreview();
 }
 
-let thumbUrl = null;
-async function refreshThumb() {
-  const [last] = await listPhotos();
-  if (thumbUrl) URL.revokeObjectURL(thumbUrl);
-  thumbUrl = last ? URL.createObjectURL(last.blob) : null;
-  if (thumbUrl) $('last-thumb').src = thumbUrl; else $('last-thumb').removeAttribute('src');
+function stamp() {
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
-// ---------- 컨트롤 ----------
-$('grid-btn').addEventListener('click', () => {
-  S.gridMode = GRID_MODES[(GRID_MODES.indexOf(S.gridMode) + 1) % GRID_MODES.length];
-  localStorage.setItem('grid', S.gridMode);
-  toast(`구도 가이드: ${GRID_LABEL[S.gridMode]}`);
-});
-
-$('filter-bar').addEventListener('click', e => {
-  const b = e.target.closest('.filter-chip'); if (!b) return;
-  setFilter(b.dataset.filter);
-});
-function setFilter(name) {
-  S.filter = name;
-  document.querySelectorAll('.filter-chip').forEach(c => c.classList.toggle('active', c.dataset.filter === name));
+function openPreview() {
+  if (!state.lastUrl) return;
+  $('preview-img').src = state.lastUrl;
+  $('preview').hidden = false;
 }
+$('thumb-btn').addEventListener('click', openPreview);
+$('preview-close').addEventListener('click', () => { $('preview').hidden = true; });
+$('preview').addEventListener('click', e => { if (e.target.id === 'preview') $('preview').hidden = true; });
 
-$('flip-btn').addEventListener('click', async () => {
-  S.facing = S.facing === 'environment' ? 'user' : 'environment';
-  S.dets = [];
-  try { await startCamera(); } catch (e) { toast('카메라를 전환할 수 없어요'); }
-});
-
-// 시트 열고 닫기
-document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => { $(b.dataset.close).hidden = true; }));
-document.querySelectorAll('.sheet').forEach(s => s.addEventListener('click', e => { if (e.target === s) s.hidden = true; }));
-
-// 설정
-$('settings-btn').addEventListener('click', () => {
-  $('opt-vibrate').checked = opts.vibrate; $('opt-boxes').checked = opts.boxes;
-  $('opt-share').checked = opts.share; $('opt-key').value = opts.key;
-  $('settings').hidden = false;
-});
-for (const k of ['vibrate', 'boxes', 'share']) {
-  $(`opt-${k}`).addEventListener('change', e => { opts[k] = e.target.checked; localStorage.setItem(`opt-${k}`, opts[k] ? '1' : '0'); });
-}
-$('save-key').addEventListener('click', () => {
-  opts.key = $('opt-key').value.trim();
-  if (opts.key) localStorage.setItem('opt-key', opts.key); else localStorage.removeItem('opt-key');
-  toast(opts.key ? 'API 키 저장됨' : 'API 키 삭제됨');
-  $('settings').hidden = true;
-});
-
-// 갤러리
-$('gallery-btn').addEventListener('click', openGallery);
-async function openGallery() {
-  const grid = $('gallery-grid');
-  grid.querySelectorAll('img').forEach(i => URL.revokeObjectURL(i.src));
-  const photos = await listPhotos();
-  grid.innerHTML = photos.length ? '' : '<div class="empty">아직 찍은 사진이 없어요</div>';
-  for (const p of photos) {
-    const img = document.createElement('img');
-    img.src = URL.createObjectURL(p.blob);
-    img.addEventListener('click', () => openViewer(p));
-    grid.appendChild(img);
+// 저장: iPhone은 공유 시트 → "이미지 저장" 으로 사진 앱에 저장
+// (공유는 탭 직후에만 허용되므로, 사진을 미리 만들어두고 버튼 탭에서 바로 호출)
+$('preview-save').addEventListener('click', async () => {
+  const file = state.lastFile;
+  if (!file) return;
+  if (navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      return;
+    } catch (e) {
+      if (e.name === 'AbortError') return;   // 사용자가 공유 시트를 닫음
+      console.warn(e);
+    }
   }
-  $('gallery').hidden = false;
-}
-
-let viewing = null;
-function openViewer(p) {
-  viewing = p;
-  $('viewer-img').src = URL.createObjectURL(p.blob);
-  $('viewer').hidden = false;
-}
-$('viewer-close').addEventListener('click', () => { $('viewer').hidden = true; URL.revokeObjectURL($('viewer-img').src); });
-$('viewer-save').addEventListener('click', () => viewing && exportPhoto(viewing.blob, viewing.time));
-$('viewer-del').addEventListener('click', async () => {
-  if (!viewing || !confirm('이 사진을 삭제할까요?')) return;
-  await deletePhoto(viewing.id);
-  $('viewer').hidden = true; refreshThumb(); openGallery();
+  // 공유를 못 쓰는 브라우저: 파일 다운로드
+  const a = document.createElement('a');
+  a.href = state.lastUrl; a.download = file.name;
+  document.body.appendChild(a); a.click(); a.remove();
 });
 
-// Claude 정밀 분석
-$('claude-btn').addEventListener('click', async () => {
-  if (!opts.key) { toast('설정에서 Anthropic API 키를 먼저 입력해주세요'); $('settings-btn').click(); return; }
-  const m = viewMap(); if (!m) return;
-  const k = Math.min(1, 1280 / Math.max(m.sw, m.sh));
-  const c = document.createElement('canvas'); c.width = Math.round(m.sw * k); c.height = Math.round(m.sh * k);
-  const cx = c.getContext('2d');
-  if (S.mirror) { cx.translate(c.width, 0); cx.scale(-1, 1); }
-  cx.drawImage(video, m.sx, m.sy, m.sw, m.sh, 0, 0, c.width, c.height);
-
-  const body = $('sheet-body');
-  body.innerHTML = '<div class="loading">Claude가 장면을 보고 있어요… 🤔</div>';
-  $('sheet').hidden = false;
-  try {
-    const r = await analyzeWithClaude(opts.key, c);
-    const esc = s => String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
-    body.innerHTML = `
-      <div class="sec"><span class="big-score">${esc(r.score)}</span> 점 · ${esc(r.scene)}</div>
-      <div class="sec"><h4>📐 구도</h4><p>${esc(r.composition)}</p></div>
-      <div class="sec"><h4>🎨 색감·빛</h4><p>${esc(r.color)}</p></div>
-      <div class="sec"><h4>✅ 지금 해보세요</h4><ul>${r.tips.map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>
-      <button class="primary" id="apply-claude">추천 보정 적용하기</button>`;
-    $('apply-claude').addEventListener('click', () => {
-      const f = r.filter, cl = (v, a, b) => Math.min(b, Math.max(a, Number(v) || 0));
-      S.customF = { b: cl(f.brightness, 0.8, 1.3), c: cl(f.contrast, 0.8, 1.3), s: cl(f.saturation, 0, 1.5), w: cl(f.warmth, -0.6, 0.6) };
-      setFilter('claude');
-      $('sheet').hidden = true;
-      toast('Claude 추천 보정 적용됨');
-    });
-  } catch (e) {
-    console.error(e);
-    body.innerHTML = `<div class="loading">${String(e.message || e).replace(/</g, '&lt;')}</div>`;
-  }
-});
-
-// ---------- 기타 ----------
+// ---------- 공통 ----------
 let toastTimer;
-function toast(t) {
-  const el = $('toast'); el.textContent = t; el.classList.add('show');
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 1800);
+export function toast(msg, ms = 2200) {
+  const el = $('toast');
+  el.textContent = msg; el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), ms);
 }
-
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && S.stream && S.stream.getVideoTracks().every(t => t.readyState === 'ended')) startCamera().catch(() => {});
-});
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
