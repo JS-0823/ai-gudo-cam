@@ -50,9 +50,10 @@ button:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
 #start-btn { width: 100%; }
 #start-screen .hint { margin-top: 14px; font-size: 13px; min-height: 1.6em; color: var(--danger); }
 
-/* ---------- 카메라 화면 ---------- */
-#camera-screen { position: fixed; inset: 0; display: flex; flex-direction: column; }
-#topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+/* ---------- 카메라 화면 ----------
+   세로 3단: 상단 바(고정) / 뷰파인더(남는 공간 전부) / 하단 모드·렌즈·셔터(고정) — 서로 겹치지 않음 */
+#camera-screen { position: fixed; inset: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+#topbar { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: calc(env(safe-area-inset-top) + 6px) 14px 8px; }
 .top-right { display: flex; gap: 8px; align-items: center; }
 .chip-btn { height: 34px; padding: 0 14px; border-radius: 999px; background: var(--surface-2); font-size: 14px; font-weight: 700;
@@ -65,8 +66,11 @@ button:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
 .icon-btn svg { width: 18px; height: 18px; fill: none; stroke: var(--text); stroke-width: 1.7; stroke-linecap: round; }
 #credit-dot { position: absolute; top: 1px; right: 1px; width: 9px; height: 9px; border-radius: 50%; background: var(--danger); box-shadow: 0 0 0 2px var(--bg); }
 
-#stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
-#viewfinder { position: relative; overflow: hidden; background: #000; border-radius: 6px; }
+#stage { flex: 1; min-height: 0; overflow: hidden; position: relative; padding: 0 6px; }
+#viewfinder { --ar: .75; position: absolute; inset: 0 6px; overflow: hidden; background: #000; border-radius: 6px; container-type: size; }
+/* 영상 비율 그대로의 층을 뷰파인더에 꽉 차게(cover) — 넘치는 부분만 잘리고 좌표는 영상과 1:1 */
+#frame { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: max(100cqw, calc(100cqh * var(--ar))); height: max(100cqh, calc(100cqw / var(--ar))); }
 #video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 
 /* 1) 구도선 — 가늘고 조용하게, 교차점만 살짝 강조 */
@@ -167,28 +171,30 @@ button:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
 #flash.on { opacity: .85; transition: none; }
 
 /* 촬영 모드 칩 — 한 줄, 넘치면 옆으로 밀기 */
-#modes { display: flex; gap: 6px; padding: 10px 14px 0; overflow-x: auto; scrollbar-width: none; justify-content: center; }
+#bottombar { flex-shrink: 0; padding-bottom: env(safe-area-inset-bottom); }
+#modes { display: flex; gap: 6px; padding: 6px 12px 0; overflow-x: auto; scrollbar-width: none; justify-content: center; }
 #modes::-webkit-scrollbar { display: none; }
-#modes button { flex: none; height: 30px; padding: 0 12px; border-radius: 999px; font-size: 13px; font-weight: 600; color: var(--muted);
+#modes button { flex: none; height: 28px; padding: 0 11px; border-radius: 999px; font-size: 13px; font-weight: 600; color: var(--muted);
   box-shadow: inset 0 0 0 1px var(--line); }
 #modes button.on { color: #03140d; background: var(--text); box-shadow: none; font-weight: 750; }
 
 /* 렌즈 — 아이폰 카메라처럼 셔터 위 */
-#lens { display: flex; justify-content: center; gap: 4px; margin: 10px auto 0; padding: 4px; border-radius: 999px; background: var(--surface); }
+#lens { display: flex; justify-content: center; gap: 4px; margin: 6px auto 0; width: fit-content; padding: 4px; border-radius: 999px; background: var(--surface); }
 #lens button { min-width: 42px; height: 32px; padding: 0 9px; border-radius: 999px; color: var(--muted); font-size: 13px; font-weight: 700; }
 #lens button.on { background: var(--surface-2); color: var(--text); }
 #lens button.suggest { color: var(--amber); box-shadow: inset 0 0 0 1.5px var(--amber); animation: nudgeLens 1.4s ease-in-out 3; }
 @keyframes nudgeLens { 50% { transform: scale(1.08); } }
 
 #controls { display: flex; align-items: center; justify-content: space-between;
-  padding: 14px 30px calc(env(safe-area-inset-bottom) + 14px); }
+  padding: 8px 30px 10px; }
 .round { position: relative; width: 52px; height: 52px; border-radius: 50%; background: var(--surface-2); overflow: hidden;
   display: grid; place-items: center; font-size: 14px; font-weight: 800; }
 #thumb { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 #thumb:not([src]) { display: none; }
 #thumb-empty { width: 18px; height: 14px; border: 1.5px solid var(--muted); border-radius: 3px; }
-#ai-btn { width: 60px; height: 60px; display: flex; flex-direction: column; gap: 2px; line-height: 1; color: #03140d; background: var(--mint); font-size: 17px; }
-#ai-btn small { font-size: 11px; font-weight: 700; }
+#ai-btn { width: 60px; height: 60px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 2px; line-height: 1.05; padding: 0; color: #03140d; background: var(--mint); font-size: 17px; }
+#ai-btn small { display: block; font-size: 11px; font-weight: 700; line-height: 1.05; }
 #ai-btn.busy { animation: aipulse 1s ease-in-out infinite; }
 @keyframes aipulse { 50% { box-shadow: 0 0 0 6px var(--mint-dim); } }
 #shutter { width: 76px; height: 76px; border-radius: 50%; border: 3px solid var(--text); padding: 4px; }

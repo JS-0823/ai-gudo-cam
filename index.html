@@ -43,6 +43,8 @@
 
     <div id="stage">
       <div id="viewfinder">
+        <!-- #frame: 영상과 같은 비율의 층을 뷰파인더에 cover 로 맞춤 → 영상·구도선·점·줌 틀이 항상 같은 좌표 -->
+        <div id="frame">
         <video id="video" playsinline muted autoplay></video>
         <svg id="grid" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
         <div id="zoomframe" hidden><i></i><i></i><i></i><i></i><button id="zoom-tag"></button></div>
@@ -50,6 +52,7 @@
           <svg viewBox="0 0 100 100" preserveAspectRatio="none"><line id="aim-line" /></svg>
           <div id="aim-ring"></div>
           <div id="aim-dot" hidden><span id="aim-label"></span></div>
+        </div>
         </div>
         <div id="level" hidden>
           <div id="level-ref"></div>
@@ -71,6 +74,7 @@
       </div>
     </div>
 
+    <div id="bottombar">
     <div id="modes" role="group" aria-label="촬영 모드"></div>
     <div id="lens" hidden></div>
 
@@ -79,6 +83,7 @@
       <button id="shutter" aria-label="촬영"><span></span></button>
       <button id="ai-btn" class="round" aria-label="AI 구도 분석">AI<small>구도</small></button>
     </footer>
+    </div>
   </main>
 
   <!-- 구도 카탈로그 -->

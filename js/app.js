@@ -127,15 +127,12 @@ document.addEventListener('visibilitychange', () => {
   else video.play().catch(() => {});
 });
 
-// 뷰파인더 = 영상 비율 그대로 → 가이드 선이 실제 사진과 정확히 일치
+// 뷰파인더 크기는 CSS 가 정해요 (가운데 남는 공간 전체). 여기서는 영상 비율만 알려줘서
+// #frame(영상+구도선+점+줌 틀)이 그 공간을 cover 로 채우게 해요 → 위아래 바와 절대 안 겹침
 function layout() {
   const vw = video.videoWidth, vh = video.videoHeight;
   if (!vw || !vh) return;
-  const W = stage.clientWidth, H = stage.clientHeight, a = vw / vh;
-  let w = W, h = W / a;
-  if (h > H) { h = H; w = H * a; }
-  viewfinder.style.width = `${Math.round(w)}px`;
-  viewfinder.style.height = `${Math.round(h)}px`;
+  viewfinder.style.setProperty('--ar', (vw / vh).toFixed(5));
 }
 window.addEventListener('resize', layout);
 
