@@ -30,6 +30,7 @@
   --spring: cubic-bezier(.34, 1.56, .64, 1);
   --press: .95;
   --top-edge: 40px;      /* iOS 상단 페이드 효과를 피하는 여백 */
+  --safe-top: calc(env(safe-area-inset-top) + var(--top-edge)); /* 모든 화면 공통 상단 시작선 */
   /* 예전 이름 호환 */
   --mint: var(--accent); --amber: var(--accent); --surface-2: var(--fill); --line: var(--hair);
 }
@@ -272,13 +273,15 @@ button:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; 
 
 /* 시트 */
 .sheet { position: fixed; inset: 0; z-index: 10; display: flex; align-items: flex-end; background: rgba(0, 0, 0, .6); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
-.sheet-card { width: 100%; max-height: 90vh; overflow-y: auto; -webkit-overflow-scrolling: touch; background: var(--sheet);
+.sheet-card { width: 100%; max-height: calc(100vh - var(--safe-top)); max-height: calc(100dvh - var(--safe-top)); overflow-y: auto; -webkit-overflow-scrolling: touch; background: var(--sheet);
   border-radius: 20px 20px 0 0; padding: 16px 18px calc(env(safe-area-inset-bottom) + 18px);
   -webkit-user-select: text; user-select: text; }
-.sheet-card.tall { height: 90vh; }
-.sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
-.sheet-head h2 { margin: 0; font-size: 17px; font-weight: 650; }
-.close { width: 32px; height: 32px; border-radius: 50%; background: var(--fill); color: var(--muted); font-size: 13px; }
+.sheet-card.tall { height: calc(100vh - var(--safe-top)); height: calc(100dvh - var(--safe-top)); }
+/* 제목줄은 스크롤해도 위에 고정, 불투명 배경으로 또렷하게 */
+.sheet-head { position: sticky; top: -16px; z-index: 5; display: flex; align-items: center; justify-content: space-between;
+  margin: -16px -18px 8px; padding: 16px 18px 10px; background: var(--sheet); border-radius: 20px 20px 0 0; }
+.sheet-head h2 { margin: 0; font-size: 17px; font-weight: 650; color: rgba(255, 255, 255, .92); }
+.close { width: 34px; height: 34px; border-radius: 50%; background: rgba(44, 44, 46, 1); color: rgba(255, 255, 255, .92); font-size: 14px; }
 .sheet-actions { display: flex; gap: 10px; margin-top: 14px; }
 .sheet-actions > * { flex: 1; }
 .note { font-size: 13px; color: var(--muted); line-height: 1.55; }
@@ -417,7 +420,7 @@ button:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; 
   color: var(--accent); font-size: 12px; font-weight: 600; }
 .empty { grid-column: 1 / -1; text-align: center; color: var(--muted); padding: 40px 0; line-height: 1.7; }
 
-#toast { position: fixed; left: 50%; top: calc(env(safe-area-inset-top) + 56px); transform: translateX(-50%);
+#toast { position: fixed; left: 50%; top: calc(var(--safe-top) + 50px); transform: translateX(-50%);
   background: var(--glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); color: var(--text); padding: 10px 16px; border-radius: 12px;
   font-size: 14px; opacity: 0; transition: opacity .25s; pointer-events: none; z-index: 30; text-align: center; max-width: 86%; }
 #toast.show { opacity: 1; }
