@@ -21,7 +21,7 @@
   <section id="start-screen">
     <img src="icons/icon.svg" alt="" class="start-logo" />
     <h1>AI 구도캠</h1>
-    <p>카메라를 켜면 AI가 구도, 주인공 자리,<br />줌, 빛까지 바로 알려줘요</p>
+    <p>AI 구도를 누르면 구도, 주인공 자리, 줌,<br />노출과 보정까지 한 번에 알려줘요</p>
     <button id="start-btn" class="btn-mint">카메라 시작</button>
     <p class="hint" id="start-hint"></p>
   </section>
@@ -56,6 +56,10 @@
           <div id="level-line"></div>
           <span id="level-text">0°</span>
         </div>
+        <button id="expo" hidden aria-label="추천 노출 적용">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>
+          <span id="expo-val"></span><small>EV</small>
+        </button>
         <div id="pattern-tip" hidden></div>
         <div id="zoom-level" hidden></div>
         <button id="advice" hidden>
@@ -72,7 +76,7 @@
     <footer id="controls">
       <button id="thumb-btn" class="round" aria-label="포트폴리오"><img id="thumb" alt="" /><span id="thumb-empty"></span></button>
       <button id="shutter" aria-label="촬영"><span></span></button>
-      <button id="ai-btn" class="round" aria-pressed="true" aria-label="AI 가이드 켜기/끄기"><span class="ai-led"></span>AI</button>
+      <button id="ai-btn" class="round" aria-label="AI 구도 분석">AI<small>구도</small></button>
     </footer>
   </main>
 
@@ -92,6 +96,7 @@
       <img id="preview-img" alt="사진" />
       <div id="review"></div>
       <div class="sheet-actions">
+        <button id="preview-edit" class="btn-ghost" hidden>AI 보정</button>
         <button id="preview-review" class="btn-ghost">AI 평가</button>
         <button id="preview-save" class="btn-mint">사진 앱에 저장</button>
       </div>
@@ -114,7 +119,7 @@
     <div class="sheet-card tall">
       <div class="sheet-head"><h2>지금 장면</h2><button class="close" data-close="ai-sheet" aria-label="닫기">✕</button></div>
       <div id="ai-body"></div>
-      <div class="sheet-actions"><button id="ai-again" class="btn-ghost">지금 다시 보기</button></div>
+      <div class="sheet-actions"><button id="ai-clear" class="btn-ghost">가이드 지우기</button><button id="ai-again" class="btn-mint">다시 분석</button></div>
     </div>
   </div>
 
@@ -136,7 +141,7 @@
       </label>
       <p id="credit-status" class="note"></p>
       <p class="note">API 키는 이 폰에 저장되지 않아요. Cloudflare Worker 에만 있고, 이 앱은 비밀번호로만 접속해요.<br />
-        AI 가이드는 장면이 바뀌고 폰이 멈출 때만 분석해요. 한 번에 약 0.5원이고, 같은 장면을 보고 있으면 요금이 나가지 않아요.</p>
+        AI 구도 버튼을 누를 때만 분석해요. 한 번에 약 0.5원이에요.</p>
       <div class="sheet-actions">
         <button id="set-test" class="btn-ghost">연결 확인</button>
         <button id="set-save" class="btn-mint">저장</button>

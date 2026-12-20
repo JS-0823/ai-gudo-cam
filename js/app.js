@@ -2,6 +2,7 @@
 import { PATTERNS, byId, miniSvg, weeklyChallenge } from './patterns.js';
 import { addPhoto, putPhoto, getPhoto, deletePhoto, listPhotos } from './store.js';
 import { setupAI, reviewPhoto, esc } from './ai.js';
+import { applyEdit } from './edit.js';
 
 const $ = id => document.getElementById(id);
 const video = $('video'), viewfinder = $('viewfinder'), stage = $('stage');
@@ -228,7 +229,7 @@ $('shutter').addEventListener('click', async () => {
   c.getContext('2d').drawImage(video, 0, 0, vw, vh);
   const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92));
   if (!blob) { toast('사진을 만들 수 없어요'); return; }
-  const id = await addPhoto(blob, { guide: state.pattern });
+  const id = await addPhoto(blob, { guide: state.pattern, edit: ai?.lastEdit() || null });
   await openPhoto(await getPhoto(id), '방금 찍은 사진');
   refreshThumb();
 });
@@ -249,6 +250,9 @@ async function openPhoto(photo, title) {
   $('preview-title').textContent = title || new Date(photo.time).toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'short' });
   $('preview-img').src = state.currentUrl;
   renderReview(photo.review);
+  const eb = $('preview-edit');
+  eb.hidden = !photo.edit;
+  eb.textContent = photo.original ? '원본으로' : 'AI 보정';
   $('preview').hidden = false;
 }
 
@@ -294,6 +298,22 @@ $('preview-save').addEventListener('click', async () => {
   const a = document.createElement('a');
   a.href = state.currentUrl; a.download = file.name;
   document.body.appendChild(a); a.click(); a.remove();
+});
+
+// AI 보정: 찍기 전에 AI 가 준 보정값을 적용 (원본은 따로 보관해서 언제든 되돌리기)
+$('preview-edit').addEventListener('click', async () => {
+  const photo = state.current; if (!photo?.edit) return;
+  const btn = $('preview-edit');
+  btn.disabled = true;
+  try {
+    if (photo.original) { photo.blob = photo.original; photo.original = null; }
+    else { btn.textContent = '보정 중…'; photo.original = photo.blob; photo.blob = await applyEdit(photo.blob, photo.edit); }
+    await putPhoto(photo);
+    await openPhoto(photo, $('preview-title').textContent);
+    refreshThumb();
+    if (!$('portfolio').hidden) renderPortfolio();
+  } catch (e) { console.error(e); toast('보정하지 못했어요'); btn.textContent = 'AI 보정'; }
+  finally { btn.disabled = false; }
 });
 
 $('preview-delete').addEventListener('click', async () => {
@@ -364,8 +384,16 @@ function toast(msg, ms = 2200) {
   toastTimer = setTimeout(() => el.classList.remove('show'), ms);
 }
 
-setupAI({
+const ai = setupAI({
   video, toast,
+  // AI 노출값: 카메라가 노출 보정을 지원하면 바로 적용
+  setExposure: ev => {
+    const track = state.stream?.getVideoTracks()[0];
+    const c = track?.getCapabilities?.().exposureCompensation;
+    if (!c) return false;
+    track.applyConstraints({ advanced: [{ exposureCompensation: Math.min(c.max, Math.max(c.min, ev)) }] }).catch(() => {});
+    return true;
+  },
   onPattern: id => setPattern(id, true),
   // AI 가 "여기까지 확대" 를 추천했을 때: 카메라가 줌을 지원하면 그 배율로
   zoomTo: f => {

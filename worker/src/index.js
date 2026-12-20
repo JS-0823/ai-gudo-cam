@@ -20,7 +20,7 @@ const MOVES = ['ok', 'left', 'right', 'up', 'down', 'closer', 'back', 'lower', '
 const PT = { type: 'object', additionalProperties: false, required: ['x', 'y'], properties: { x: { type: 'integer' }, y: { type: 'integer' } } };
 const COACH_SCHEMA = {
   type: 'object', additionalProperties: false,
-  required: ['scene', 'pattern', 'pattern_reason', 'score', 'has_subject', 'subject', 'target', 'zoom', 'move', 'headline', 'tip'],
+  required: ['scene', 'pattern', 'pattern_reason', 'score', 'has_subject', 'subject', 'target', 'zoom', 'move', 'headline', 'tip', 'exposure', 'edit'],
   properties: {
     scene: { type: 'string', description: '장면 이름, 10자 이내 (예: 해변 풍경, 카페 인물)' },
     pattern: { type: 'string', enum: PATTERN_ENUM, description: '이 장면에 가장 어울리는 구도' },
@@ -40,7 +40,25 @@ const COACH_SCHEMA = {
     },
     move: { type: 'string', enum: MOVES, description: '주인공 배치 말고 몸으로 할 움직임. ok=없음, closer/back=다가가기/물러나기, lower/higher=낮게/높게, left/right/up/down=주인공이 없을 때 폰 방향' },
     headline: { type: 'string', description: '지금 가장 중요한 행동 한 줄, 16자 이내, 아주 쉬운 말 (예: 무릎을 굽혀 낮게, 지금 찍으세요)' },
-    tip: { type: 'string', description: '빛·색감·노출에 대한 전문가 조언 한 문장, 36자 이내, 아이폰에서 바로 할 수 있는 방법으로' },
+    tip: { type: 'string', description: '빛·색감에 대한 전문가 조언 한 문장, 36자 이내' },
+    exposure: {
+      type: 'object', additionalProperties: false, required: ['ev', 'say'],
+      description: '찍기 전 노출 가이드',
+      properties: {
+        ev: { type: 'number', description: '노출 보정 추천값 EV, -2.0~2.0, 0.3 단위 (밝은 하늘·역광이면 음수, 어두운 실내면 양수, 적정이면 0)' },
+        say: { type: 'string', description: '노출 이유 한 문장, 30자 이내 (예: 하늘이 하얗게 날아가요)' },
+      },
+    },
+    edit: {
+      type: 'object', additionalProperties: false,
+      required: ['exposure', 'highlights', 'shadows', 'contrast', 'saturation', 'warmth', 'style'],
+      description: '찍은 뒤 아이폰 사진 앱 편집에서 쓸 보정값 (각 -100~100 정수, 0=그대로)',
+      properties: {
+        exposure: { type: 'integer' }, highlights: { type: 'integer' }, shadows: { type: 'integer' },
+        contrast: { type: 'integer' }, saturation: { type: 'integer', description: '사진 앱의 채도' }, warmth: { type: 'integer', description: '따뜻함 (+노랑 / -파랑)' },
+        style: { type: 'string', description: '보정 방향 한 줄, 24자 이내 (예: 맑고 시원한 바다 느낌)' },
+      },
+    },
   },
 };
 
@@ -65,6 +83,7 @@ const coachPrompt = (w, h) => `${COMMON}
 2) 피사체 배치: 주인공이 있으면 subject(지금 중심)와 target(그 구도에서 가야 할 중심)을 정확한 픽셀로. 앱이 주인공을 실시간으로 따라가며 target 까지 안내해요.
 3) 줌: 불필요한 배경이 많으면 in 과 담아야 할 영역, 주인공이나 풍경이 잘리면 out, 아니면 keep.
 4) 조언: headline 은 지금 가장 효과 큰 행동 하나, tip 은 빛·색감 조언 하나.
+5) 노출: 찍기 전에 맞출 EV 값. 6) 보정: 찍은 뒤 사진 앱 편집값(과하지 않게, 보통 ±40 이내).
 폰 방향 주의: 폰을 왼쪽으로 돌리면 화면 속 주인공은 오른쪽으로 움직여요. 모든 글은 짧고 쉬운 존댓말로.`;
 
 const reviewPrompt = (w, h) => `${COMMON}
@@ -171,6 +190,11 @@ function normalizePoints(r, w, h) {
   r.subject = { label: String(s.label || '').slice(0, 12), x: c(s.x / w), y: c(s.y / h) };
   r.target = { x: c(t.x / w), y: c(t.y / h) };
   r.has_subject = Boolean(r.has_subject);
+  const ev = Math.round(Math.min(2, Math.max(-2, Number(r.exposure?.ev) || 0)) * 10) / 10;
+  r.exposure = { ev, say: String(r.exposure?.say || '') };
+  const e = r.edit || {}, k = v => Math.round(Math.min(100, Math.max(-100, Number(v) || 0)));
+  r.edit = { exposure: k(e.exposure), highlights: k(e.highlights), shadows: k(e.shadows), contrast: k(e.contrast),
+    saturation: k(e.saturation), warmth: k(e.warmth), style: String(e.style || '') };
   const zx = c(z.x / w), zy = c(z.y / h);
   const zw = Math.min(1 - zx, c(z.w / w)), zh = Math.min(1 - zy, c(z.h / h));
   // 화면의 85% 이상을 담으면 사실상 확대할 필요 없음

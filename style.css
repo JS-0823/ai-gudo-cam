@@ -107,6 +107,13 @@ button:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
 #zoom-tag { position: absolute; left: 6px; top: 6px; pointer-events: auto; height: 24px; padding: 0 9px; border-radius: 7px;
   background: var(--amber); color: #2a1a00; font-size: 12px; font-weight: 800; white-space: nowrap; }
 
+/* 5) 노출 — 해 아이콘 칩, 누르면 적용 */
+#expo { position: absolute; right: 10px; top: 10px; display: flex; align-items: center; gap: 4px; height: 32px; padding: 0 10px 0 8px;
+  border-radius: 999px; background: var(--glass); color: #fff; font-size: 14px; font-weight: 800; }
+#expo svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+#expo small { font-size: 10px; font-weight: 700; opacity: .7; }
+#expo.applied { background: #fff; color: #03140d; }
+
 /* 수평계 */
 #level { position: absolute; left: 50%; top: 50%; width: 46%; height: 0; transform: translate(-50%, -50%); pointer-events: none; }
 #level-ref { position: absolute; left: -14px; right: -14px; top: -.5px; height: 1px;
@@ -167,10 +174,10 @@ button:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
 #thumb { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 #thumb:not([src]) { display: none; }
 #thumb-empty { width: 18px; height: 14px; border: 1.5px solid var(--muted); border-radius: 3px; }
-#ai-btn { color: var(--muted); display: flex; align-items: center; justify-content: center; gap: 5px; }
-.ai-led { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
-#ai-btn[aria-pressed="true"] { color: var(--text); }
-#ai-btn[aria-pressed="true"] .ai-led { background: var(--mint); box-shadow: 0 0 8px var(--mint); }
+#ai-btn { width: 60px; height: 60px; display: flex; flex-direction: column; gap: 2px; line-height: 1; color: #03140d; background: var(--mint); font-size: 17px; }
+#ai-btn small { font-size: 11px; font-weight: 700; }
+#ai-btn.busy { animation: aipulse 1s ease-in-out infinite; }
+@keyframes aipulse { 50% { box-shadow: 0 0 0 6px var(--mint-dim); } }
 #shutter { width: 76px; height: 76px; border-radius: 50%; border: 3px solid var(--text); padding: 4px; }
 #shutter span { display: block; width: 100%; height: 100%; border-radius: 50%; background: var(--text); transition: transform .12s var(--ease); }
 #shutter:active span { transform: scale(.88); }
@@ -210,6 +217,12 @@ button:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
   color: var(--text); font-size: 16px; /* 16px 미만이면 iOS 가 확대 */ }
 .field input:focus { outline: none; border-color: var(--mint); }
 
+/* 보정 레시피 */
+.recipe { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 10px 0 8px; }
+.recipe span { display: flex; flex-direction: column; align-items: center; padding: 8px 4px; border-radius: 10px; background: var(--surface-2); }
+.recipe small { font-size: 11.5px; color: var(--muted); }
+.recipe b { font-size: 17px; margin: 2px 0 0 !important; }
+.sheet-actions:has(> :nth-child(3)) { flex-wrap: wrap; }
 /* AI 결과 */
 .ai-list { margin: 14px 0 0; display: grid; gap: 2px; }
 .ai-list > div { display: grid; grid-template-columns: 44px 1fr; gap: 12px; padding: 13px 0; border-top: 1px solid var(--line); }

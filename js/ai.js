@@ -3,19 +3,14 @@ import { byId } from './patterns.js';
 import { Tracker } from './track.js';
 
 const DEFAULT_URL = 'https://ai-gudo-cam.sinjisub99.workers.dev';
-// ----- 자동 가이드 설정 -----
 const COACH_SIDE = 640;      // AI 에 보내는 사진 긴 변 (작을수록 빨라요)
-const MIN_GAP_MS = 3000;     // AI 호출 최소 간격
-const STEADY_MS = 600;       // 이만큼 폰이 멈춰 있어야 분석 (흔들리는 화면은 안 보냄)
-const STILL = 7;             // 직전 장면과 이만큼 이하로 다르면 "멈춤"
-const CHANGED = 20;          // 분석했던 장면과 이만큼 다르면 "새 장면"
-const ERROR_BACKOFF_MS = 15000;
 const AIM_OK = 0.07;         // 목표까지 이만큼(화면 너비 비율) 가까우면 OK
 const PHONE = {
   left: ['←', '폰을 왼쪽으로'], right: ['→', '폰을 오른쪽으로'], up: ['↑', '폰을 위로'], down: ['↓', '폰을 아래로'],
 };
 // 받침에 따라 을/를
 const obj = w => { const c = (w || '주인공').charCodeAt((w || '주인공').length - 1); return (w || '주인공') + (c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? '을' : '를'); };
+export const EDIT_KEYS = [['exposure', '노출'], ['highlights', '하이라이트'], ['shadows', '그림자'], ['contrast', '대비'], ['saturation', '채도'], ['warmth', '따뜻함']];
 const MOVE_GLYPH = { ok: '✓', left: '←', right: '→', up: '↑', down: '↓', closer: '+', back: '−', lower: '⤓', higher: '⤒' };
 
 const $ = id => document.getElementById(id);
@@ -103,73 +98,44 @@ export async function reviewPhoto(blob) {
 }
 
 /**
- * 촬영 화면 자동 AI 가이드
- *  - 장면이 바뀌고 폰이 잠깐 멈추면 자동으로 분석 (같은 장면은 다시 보내지 않아 요금 절약)
- *  - 결과: 구도선(onPattern) · 피사체 배치(흰 점 → 민트 원, 폰 안에서 실시간 추적) · 줌 영역 · 한 줄 조언
+ * 촬영 화면 AI 구도 가이드 — "AI 구도" 버튼을 누르면 한 번 분석해서
+ *  구도선 · 피사체 배치(흰 점 → 민트 원, 폰 안에서 실시간 추적) · 줌 영역 · 노출 · 보정 · 한 줄 조언을 보여줘요.
  */
-export function setupAI({ video, toast, onPattern, zoomTo, suggestWide }) {
-  const vf = $('viewfinder'), advice = $('advice'), aim = $('aim'), zf = $('zoomframe'), aiBtn = $('ai-btn');
+export function setupAI({ video, toast, onPattern, zoomTo, suggestWide, setExposure }) {
+  const vf = $('viewfinder'), advice = $('advice'), aim = $('aim'), zf = $('zoomframe'), aiBtn = $('ai-btn'), expo = $('expo');
   const tracker = new Tracker();
-  const g = { auto: localStorage.getItem('auto-ai') !== '0', busy: false, last: null, lastCall: 0, pauseUntil: 0,
-    analyzedThumb: null, prevThumb: null, steadySince: 0, aimRaf: 0, lostSince: 0, pos: null, ctrl: null };
+  const g = { busy: false, last: null, aimRaf: 0, lostSince: 0, pos: null, ctrl: null };
 
   notify = toast;
   checkCredit();
-  setupSettings(toast, () => { g.pauseUntil = 0; g.analyzedThumb = null; });
+  setupSettings(toast, () => {});
 
-  // ----- 장면 변화 감지: 24x32 흑백 미니 화면 비교 (폰 안에서, 요금 없음) -----
-  const tc = document.createElement('canvas'); tc.width = 24; tc.height = 32;
-  const tctx = tc.getContext('2d', { willReadFrequently: true });
-  function thumb() {
-    if (!video.videoWidth) return null;
-    tctx.drawImage(video, 0, 0, 24, 32);
-    const d = tctx.getImageData(0, 0, 24, 32).data, t = new Uint8Array(768);
-    for (let i = 0, j = 0; j < 768; i += 4, j++) t[j] = (d[i] * 3 + d[i + 1] * 6 + d[i + 2]) / 10;
-    return t;
-  }
-  const diff = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length; };
-
-  setInterval(() => {
-    if (!g.auto || document.visibilityState !== 'visible' || anySheetOpen() || $('camera-screen').hidden) return;
-    const t = thumb(); if (!t) return;
-    const now = Date.now();
-    if (!g.prevThumb || diff(t, g.prevThumb) > STILL) g.steadySince = now;
-    g.prevThumb = t;
-    const changed = !g.analyzedThumb || diff(t, g.analyzedThumb) > CHANGED;
-    const tracking = g.aimRaf && g.pos;                 // 주인공을 따라가는 중이면 같은 장면
-    const lost = g.aimRaf && g.lostSince && now - g.lostSince > 1500;
-    if (changed && !tracking && !g.aimRaf) zf.hidden = true;   // 장면이 바뀌면 옛 줌 영역은 치우기
-    if (g.busy || now < g.pauseUntil || now - g.lastCall < MIN_GAP_MS || now - g.steadySince < STEADY_MS) return;
-    if (!g.last || (changed && !tracking) || lost) analyze(t);
-  }, 250);
-
-  async function analyze(t = thumb()) {
+  async function analyze() {
     if (g.busy || !video.videoWidth) return;
-    if (!cfg.token) { setAdvice('🔑', 'AI 비밀번호가 필요해요', '⚙︎ 설정에서 앱 비밀번호를 넣어 주세요'); g.pauseUntil = Infinity; return; }
-    g.busy = true; g.lastCall = Date.now(); g.analyzedThumb = t;
-    vf.classList.add('reading');
-    if (!g.last) setAdvice('', '장면을 읽고 있어요', '잠깐만 폰을 멈춰 주세요', true);
+    if (!cfg.token) { toast('먼저 ⚙︎ 설정에서 앱 비밀번호를 넣어 주세요'); $('settings-btn').click(); return; }
+    g.busy = true;
+    vf.classList.add('reading'); aiBtn.classList.add('busy');
+    setAdvice('', '장면을 읽고 있어요', '잠깐만 폰을 멈춰 주세요', true);
     g.ctrl = new AbortController();
     const timeout = setTimeout(() => g.ctrl.abort(), 30_000);
     try {
       const frame = toFrame(video, video.videoWidth, video.videoHeight, COACH_SIDE);
       const r = await callWorker('coach', frame, g.ctrl.signal);
-      if (!g.auto && !g.manual) return;
       g.last = { ...r, thumb: frame.dataUrl };
       show(r, frame);
     } catch (e) {
-      g.pauseUntil = Date.now() + ERROR_BACKOFF_MS;
-      if (e.name === 'AbortError') setAdvice('!', '응답이 늦어요', '잠시 뒤 다시 볼게요');
+      if (e.name === 'AbortError') setAdvice('!', '응답이 늦어요', 'AI 구도를 다시 눌러 주세요', false, true);
       else {
         setAdvice('!', e.message.length > 22 ? 'AI 연결에 문제가 있어요' : e.message, e.message.length > 22 ? e.message : '', false, true);
-        if (e.code === 'no_token' || e.code === 'bad_token' || e.code === 'no_credit') g.pauseUntil = Infinity;
+        if (e.code === 'no_token' || e.code === 'bad_token') $('settings-btn').click();
       }
     } finally {
       clearTimeout(timeout);
-      g.busy = false; g.manual = false;
-      vf.classList.remove('reading');
+      g.busy = false;
+      vf.classList.remove('reading'); aiBtn.classList.remove('busy');
     }
   }
+  aiBtn.addEventListener('click', analyze);
 
   // ----- 결과 그리기 -----
   function show(r, frame) {
@@ -177,7 +143,12 @@ export function setupAI({ video, toast, onPattern, zoomTo, suggestWide }) {
     $('adv-score-n').textContent = r.score;
     $('adv-ring').style.setProperty('--p', Math.max(0, Math.min(100, r.score)));
     drawZoom(r.zoom, 0, 0);
-    if (r.zoom.action === 'out') suggestWide(true); else suggestWide(false);
+    suggestWide(r.zoom.action === 'out');
+    // 노출: 0 이 아니면 해 아이콘 칩 (누르면 카메라에 바로 적용, 안 되면 보정 안내)
+    if (Math.abs(r.exposure.ev) >= 0.3) {
+      $('expo-val').textContent = `${r.exposure.ev > 0 ? '+' : '−'}${Math.abs(r.exposure.ev).toFixed(1)}`;
+      expo.classList.remove('applied'); expo.hidden = false;
+    } else expo.hidden = true;
     stopAim();
     if (r.has_subject && tracker.start(frame.canvas, frame.width, frame.height, r.subject.x, r.subject.y)) startAim(r);
     else setAdvice(MOVE_GLYPH[r.move] || '✓', r.headline, r.tip, false, false, r.move === 'ok' && r.zoom.action === 'keep');
@@ -193,7 +164,7 @@ export function setupAI({ video, toast, onPattern, zoomTo, suggestWide }) {
   }
   $('zoom-tag').addEventListener('click', () => {
     const z = g.last?.zoom; if (!z || z.action !== 'in') return;
-    if (zoomTo(z.factor)) { zf.hidden = true; g.analyzedThumb = null; }
+    if (zoomTo(z.factor)) { zf.hidden = true; }
     else toast('이 카메라는 확대가 안 돼요. 몸이 다가가서 이 틀에 맞춰 주세요', 3000);
   });
 
@@ -222,7 +193,7 @@ export function setupAI({ video, toast, onPattern, zoomTo, suggestWide }) {
       g.lostSince ||= Date.now();
       if (Date.now() - g.lostSince > 800) {
         dot.hidden = true; line.style.display = 'none';
-        setAdvice('…', `${obj(r.subject.label)} 다시 찾는 중`, '폰을 잠깐 멈추면 다시 볼게요');
+        setAdvice('…', `${obj(r.subject.label)} 놓쳤어요`, 'AI 구도를 다시 눌러 주세요');
       }
       return;
     }
@@ -264,27 +235,21 @@ export function setupAI({ video, toast, onPattern, zoomTo, suggestWide }) {
     advice.hidden = false;
   }
   advice.addEventListener('click', () => {
-    if (!g.last) { g.manual = true; g.pauseUntil = 0; analyze(); return; }
+    if (!g.last) { analyze(); return; }
     renderDetail(g.last);
     $('ai-sheet').hidden = false;
   });
-  $('ai-again')?.addEventListener('click', () => { $('ai-sheet').hidden = true; g.manual = true; g.pauseUntil = 0; g.lastCall = 0; analyze(); });
-
-  // ----- AI 가이드 켜기/끄기 -----
-  function setAuto(on) {
-    g.auto = on;
-    localStorage.setItem('auto-ai', on ? '1' : '0');
-    aiBtn.setAttribute('aria-pressed', String(on));
-    if (!on) {
-      g.ctrl?.abort(); stopAim(); zf.hidden = true; suggestWide(false);
-      setAdvice('', 'AI 가이드 꺼짐', '오른쪽 아래 AI 버튼으로 다시 켜요');
-    } else {
-      g.pauseUntil = 0; g.analyzedThumb = null; g.last = null;
-      setAdvice('', '장면을 읽고 있어요', '잠깐만 폰을 멈춰 주세요', true);
-    }
+  $('ai-again').addEventListener('click', () => { $('ai-sheet').hidden = true; analyze(); });
+  $('ai-clear').addEventListener('click', () => { $('ai-sheet').hidden = true; clearGuides(); });
+  function clearGuides() {
+    g.ctrl?.abort(); stopAim(); zf.hidden = true; expo.hidden = true; advice.hidden = true; suggestWide(false);
   }
-  aiBtn.addEventListener('click', () => { setAuto(!g.auto); toast(g.auto ? 'AI 가이드를 켰어요' : 'AI 가이드를 껐어요'); });
-  setAuto(g.auto);
+
+  expo.addEventListener('click', () => {
+    const r = g.last; if (!r) return;
+    if (setExposure(r.exposure.ev)) { expo.classList.add('applied'); toast(`노출 ${$('expo-val').textContent} 적용했어요`); }
+    else toast(`${r.exposure.say} 찍은 뒤 미리보기에서 "AI 보정"을 누르면 맞춰드려요`, 3500);
+  });
 
   function renderDetail(r) {
     const p = byId(r.pattern);
@@ -300,13 +265,17 @@ export function setupAI({ video, toast, onPattern, zoomTo, suggestWide }) {
       </div>
       <dl class="ai-list">
         <div><dt>구도</dt><dd><b>${esc(p.name)}</b> ${esc(r.pattern_reason)}</dd></div>
-        <div><dt>배치</dt><dd>${r.has_subject ? `흰 점(${esc(r.subject.label)})을 민트 원으로 옮겨요.` : '뚜렷한 주인공이 없는 장면이에요.'}</dd></div>
+        <div><dt>배치</dt><dd>${r.has_subject ? `흰 점(${esc(obj(r.subject.label))}) 민트 원으로 옮겨요.` : '뚜렷한 주인공이 없는 장면이에요.'}</dd></div>
         <div><dt>줌</dt><dd>${zoomText}</dd></div>
+        <div><dt>노출</dt><dd><b>${r.exposure.ev > 0 ? '+' : r.exposure.ev < 0 ? '−' : '±'}${Math.abs(r.exposure.ev).toFixed(1)} EV</b> ${esc(r.exposure.say)}</dd></div>
         <div><dt>조언</dt><dd><b>${esc(r.headline)}</b> ${esc(r.tip)}</dd></div>
+        <div><dt>보정</dt><dd><b>${esc(r.edit.style)}</b>
+          <div class="recipe">${EDIT_KEYS.map(([k, n]) => `<span><small>${n}</small><b>${r.edit[k] > 0 ? '+' : ''}${r.edit[k]}</b></span>`).join('')}</div>
+          <small class="note">찍은 사진 미리보기에서 "AI 보정"을 누르면 이 값으로 바로 보정돼요. 사진 앱 편집에서 같은 이름으로 맞춰도 돼요.</small></dd></div>
       </dl>`;
   }
 
-  return { setAuto };
+  return { lastEdit: () => g.last?.edit || null };
 }
 
 /** 설정 시트 (앱 비밀번호 · 서버 주소 · 크레딧) */
