@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+  <meta name="theme-color" content="#000000" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="AI 구도캠" />
+  <title>AI 구도캠</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- 시작 화면 -->
+  <section id="start-screen">
+    <div class="start-inner">
+      <img src="icons/icon.svg" alt="" class="start-logo" />
+      <h1>AI 구도캠</h1>
+      <p>AI가 장면을 보고<br />구도와 색감을 실시간으로 알려드려요</p>
+      <button id="start-btn" class="primary">카메라 시작</button>
+      <p class="hint" id="start-hint">카메라 권한을 허용해주세요</p>
+    </div>
+  </section>
+
+  <!-- 카메라 화면 -->
+  <main id="camera-screen" hidden>
+    <div id="viewport">
+      <video id="video" playsinline muted autoplay></video>
+      <div id="tint"></div>
+      <canvas id="overlay"></canvas>
+      <div id="flash"></div>
+    </div>
+
+    <!-- 상단 바 -->
+    <header id="topbar">
+      <button class="icon-btn" id="grid-btn" title="구도 가이드"><span id="grid-label">3분할</span></button>
+      <div id="scene-chip"><span id="scene-icon">🔍</span><span id="scene-name">분석 중…</span></div>
+      <button class="icon-btn" id="settings-btn" title="설정">⚙️</button>
+    </header>
+
+    <!-- 수평계 -->
+    <div id="level"><div id="level-line"></div><span id="level-text">0°</span></div>
+
+    <!-- 가이드 말풍선 -->
+    <div id="guide-bubble"><span id="guide-text">카메라를 장면에 맞춰주세요</span></div>
+
+    <!-- 하단 패널 -->
+    <footer id="bottom">
+      <div id="color-panel">
+        <div id="palette"></div>
+        <div id="color-tip">색감 분석 중…</div>
+        <div id="score-wrap"><span>구도</span><b id="score">--</b></div>
+      </div>
+
+      <div id="filter-bar">
+        <button class="filter-chip active" data-filter="none">원본</button>
+        <button class="filter-chip ai" data-filter="ai">✨ AI 추천</button>
+        <button class="filter-chip" data-filter="warm">따뜻하게</button>
+        <button class="filter-chip" data-filter="cool">시원하게</button>
+        <button class="filter-chip" data-filter="vivid">선명하게</button>
+        <button class="filter-chip" data-filter="soft">부드럽게</button>
+        <button class="filter-chip" data-filter="food">맛있게</button>
+        <button class="filter-chip" data-filter="mono">흑백</button>
+      </div>
+
+      <div id="controls">
+        <button id="gallery-btn" class="round"><img id="last-thumb" alt="" /></button>
+        <button id="shutter" aria-label="촬영"><span></span></button>
+        <div class="side-col">
+          <button id="claude-btn" class="round small" title="Claude 정밀 분석">AI</button>
+          <button id="flip-btn" class="round small" title="카메라 전환">🔄</button>
+        </div>
+      </div>
+    </footer>
+  </main>
+
+  <!-- Claude 정밀 분석 결과 -->
+  <div id="sheet" class="sheet" hidden>
+    <div class="sheet-card">
+      <div class="sheet-head"><h2>Claude 정밀 분석</h2><button class="close" data-close="sheet">✕</button></div>
+      <div id="sheet-body"></div>
+    </div>
+  </div>
+
+  <!-- 설정 -->
+  <div id="settings" class="sheet" hidden>
+    <div class="sheet-card">
+      <div class="sheet-head"><h2>설정</h2><button class="close" data-close="settings">✕</button></div>
+      <label class="row"><span>정렬되면 진동</span><input type="checkbox" id="opt-vibrate" checked /></label>
+      <label class="row"><span>피사체 박스 표시</span><input type="checkbox" id="opt-boxes" /></label>
+      <label class="row"><span>촬영 시 기기에 저장(공유창)</span><input type="checkbox" id="opt-share" /></label>
+      <hr />
+      <h3>Claude 정밀 분석 (선택)</h3>
+      <p class="small-text">기본 기능은 폰 안에서 무료로 동작해요. 하단 <b>AI</b> 버튼으로 Claude에게 더 자세한 구도·색감 조언을 받으려면 Anthropic API 키를 입력하세요. 키는 이 기기에만 저장돼요. (사용량만큼 요금 발생)</p>
+      <input type="password" id="opt-key" placeholder="sk-ant-..." autocomplete="off" />
+      <button id="save-key" class="primary small">저장</button>
+    </div>
+  </div>
+
+  <!-- 갤러리 -->
+  <div id="gallery" class="sheet" hidden>
+    <div class="sheet-card tall">
+      <div class="sheet-head"><h2>갤러리</h2><button class="close" data-close="gallery">✕</button></div>
+      <div id="gallery-grid"></div>
+    </div>
+  </div>
+
+  <!-- 사진 보기 -->
+  <div id="viewer" hidden>
+    <img id="viewer-img" alt="" />
+    <div class="viewer-actions">
+      <button id="viewer-close">닫기</button>
+      <button id="viewer-save" class="primary">저장/공유</button>
+      <button id="viewer-del">삭제</button>
+    </div>
+  </div>
+
+  <div id="toast"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js" defer></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
