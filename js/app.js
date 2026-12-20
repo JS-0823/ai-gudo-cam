@@ -43,19 +43,81 @@ async function boot(fromTap) {
 }
 $('start-btn').addEventListener('click', () => boot(true));
 
-async function startCamera() {
+// 렌즈: iOS Safari 는 초광각(0.5×)·망원 렌즈를 각각 다른 카메라로 보여줘요 → 버튼으로 바꿔 끼우기
+async function startCamera(lensId = localStorage.getItem('lens-id')) {
   state.stream?.getTracks().forEach(t => t.stop());
   const base = { width: { ideal: 4032 }, height: { ideal: 3024 } };
-  try {
-    state.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...base, facingMode: { exact: 'environment' } } });
-  } catch (e) {
-    if (e.name === 'NotAllowedError') throw e;
-    state.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...base, facingMode: 'environment' } });
+  const get = video => navigator.mediaDevices.getUserMedia({ audio: false, video: { ...base, ...video } });
+  state.stream = null;
+  if (lensId) {
+    try { state.stream = await get({ deviceId: { exact: lensId } }); }
+    catch (e) { if (e.name === 'NotAllowedError') throw e; localStorage.removeItem('lens-id'); lensId = null; }
+  }
+  if (!state.stream) {
+    try { state.stream = await get({ facingMode: { exact: 'environment' } }); }
+    catch (e) {
+      if (e.name === 'NotAllowedError') throw e;
+      state.stream = await get({ facingMode: 'environment' });
+    }
   }
   video.srcObject = state.stream;
   await video.play();
   video.addEventListener('resize', layout);
+  state.lensId = lensId || state.stream.getVideoTracks()[0]?.getSettings?.().deviceId;
+  setupLenses().catch(() => {});
+  setupZoom();
 }
+
+async function setupLenses() {
+  const bar = $('lens');
+  if (!state.lenses) {
+    const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput' && d.label);
+    const back = cams.filter(d => !/front|전면|facetime/i.test(d.label));
+    const ultra = back.find(d => /ultra ?wide|초광각/i.test(d.label));
+    const tele = back.find(d => /tele|망원/i.test(d.label));
+    const wide = back.find(d => !/ultra|초광각|tele|망원|dual|듀얼|triple|트리플|desk|데스크/i.test(d.label));
+    state.lenses = [
+      ultra && { name: '0.5×', id: ultra.deviceId },
+      (ultra || tele) && { name: '1×', id: wide?.deviceId || '' },
+      tele && { name: '망원', id: tele.deviceId },
+    ].filter(Boolean);
+  }
+  if (state.lenses.length < 2) { bar.hidden = true; return; }
+  const cur = state.lenses.find(l => l.id && l.id === state.lensId) || state.lenses.find(l => l.name === '1×');
+  bar.innerHTML = state.lenses.map(l => `<button data-id="${esc(l.id)}" class="${l === cur ? 'on' : ''}">${l.name}</button>`).join('');
+  bar.hidden = false;
+}
+$('lens').addEventListener('click', async e => {
+  const b = e.target.closest('button');
+  if (!b || b.classList.contains('on')) return;
+  const id = b.dataset.id;
+  id ? localStorage.setItem('lens-id', id) : localStorage.removeItem('lens-id');
+  try { await startCamera(id || null); layout(); }
+  catch { toast('렌즈를 바꿀 수 없어요'); }
+});
+
+// 두 손가락으로 확대/축소 (카메라가 줌을 지원할 때)
+let zoomCap = null, pinch = null;
+function setupZoom() {
+  const track = state.stream.getVideoTracks()[0];
+  const c = track?.getCapabilities?.().zoom;
+  zoomCap = c && c.max > c.min ? { min: c.min, max: Math.min(c.max, 10), track } : null;
+}
+viewfinder.addEventListener('touchstart', e => {
+  if (e.touches.length !== 2 || !zoomCap) return;
+  const [a, b] = e.touches;
+  pinch = { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), z: zoomCap.track.getSettings().zoom || zoomCap.min };
+}, { passive: true });
+viewfinder.addEventListener('touchmove', e => {
+  if (!pinch || e.touches.length !== 2) return;
+  e.preventDefault();
+  const [a, b] = e.touches;
+  const z = Math.min(zoomCap.max, Math.max(zoomCap.min, pinch.z * Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) / pinch.d));
+  zoomCap.track.applyConstraints({ advanced: [{ zoom: z }] }).catch(() => {});
+  const zl = $('zoom-level'); zl.textContent = `${z.toFixed(1)}×`; zl.hidden = false;
+  clearTimeout(zl._t); zl._t = setTimeout(() => { zl.hidden = true; }, 900);
+}, { passive: false });
+viewfinder.addEventListener('touchend', e => { if (e.touches.length < 2) pinch = null; });
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || !state.stream) return;

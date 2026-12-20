@@ -111,7 +111,7 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 #coach.loading .coach-more, #coach.error .coach-more { display: none; }
 #coach.error #coach-score { background: var(--danger); }
 
-#pattern-tip { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); max-width: 90%; padding: 8px 14px;
+#pattern-tip { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); max-width: 90%; padding: 8px 14px;
   border-radius: 12px; background: rgba(7, 17, 13, .8); font-size: 13px; color: var(--text); text-align: center; line-height: 1.4;
   transition: opacity .4s; pointer-events: none; }
 #pattern-tip.out { opacity: 0; }
@@ -209,3 +209,12 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
   background: var(--surface-2); border: 1px solid var(--line); color: var(--text); padding: 10px 16px; border-radius: 12px;
   font-size: 14px; opacity: 0; transition: opacity .25s; pointer-events: none; z-index: 30; text-align: center; max-width: 86%; }
 #toast.show { opacity: 1; }
+
+/* 렌즈 바꾸기 (0.5× / 1× / 망원) */
+#lens { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; gap: 6px; padding: 5px;
+  background: rgba(7, 17, 13, .55); border-radius: 999px; }
+#lens button { min-width: 44px; height: 36px; padding: 0 10px; border: 0; border-radius: 999px; background: transparent;
+  color: var(--text); font-size: 14px; font-weight: 700; }
+#lens button.on { background: var(--mint); color: #04130d; }
+#zoom-level { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); padding: 6px 14px; border-radius: 12px;
+  background: rgba(0,0,0,.55); color: var(--mint); font-size: 22px; font-weight: 800; pointer-events: none; }
