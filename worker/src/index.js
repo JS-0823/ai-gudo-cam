@@ -116,14 +116,15 @@ export default {
     const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
     let res;
     try {
-      res = await client.beta.messages.create({
-        model: 'claude-opus-5-5',
+      // Claude Haiku 5.5: 빠르고 저렴 (1회 약 1원). 이 모델은 거절 시 자동 대체 모델(fallbacks)이 없어서 아래에서 refusal 을 직접 처리.
+      res = await client.messages.create({
+        model: 'claude-haiku-5-5',
         max_tokens: 16000,
-        // 안전 분류기가 거절하면 서버에서 다른 모델로 자동 재시도
-        betas: ['server-side-fallback-2026-07-01'],
-        fallbacks: 'default',
-        // 촬영 중 기다리는 시간이 짧도록 effort 는 low
-        output_config: { effort: 'low', format: { type: 'json_schema', schema: mode === 'review' ? REVIEW_SCHEMA : COACH_SCHEMA } },
+        output_config: {
+          // 촬영 화면 코치는 빨리(low), 찍은 사진 평가는 조금 더 꼼꼼히(medium)
+          effort: mode === 'review' ? 'medium' : 'low',
+          format: { type: 'json_schema', schema: mode === 'review' ? REVIEW_SCHEMA : COACH_SCHEMA },
+        },
         messages: [{
           role: 'user',
           content: [

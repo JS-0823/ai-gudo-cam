@@ -107,7 +107,7 @@ Worker → **Settings → Variables and Secrets → Add** → Type **Secret**
 - "서버의 Anthropic API 키가 올바르지 않아요" → API 키 다시 복사해서 Secret 수정
 - 그 외 오류 → Worker → **Logs**(Observability)에서 원인 확인
 
-**요금**: AI 코치·평가 1번마다 이미지 1장 + 짧은 답변 분량의 Anthropic API 사용료가 나와요. LIVE 는 3분 동안 계속 호출하니 필요할 때만 켜세요. Cloudflare Workers는 무료 플랜으로 충분해요.
+**요금**: AI 모델은 **Claude Haiku 5.5** 라서 AI 코치·평가 1번에 약 1원, LIVE 3분에 약 20~30원이에요. 매일 써도 한 달 몇백 원~천 원대예요. Anthropic 콘솔에서 월 사용 한도를 정해두면 더 안심이에요. Cloudflare Workers는 무료 플랜으로 충분해요.
 
 ---
 
