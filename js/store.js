@@ -49,3 +49,9 @@ export async function prevScore(photo) {
 export const addRecipe = r => run('readwrite', s => s.add({ ...r, time: Date.now() }), RECIPES);
 export const deleteRecipe = id => run('readwrite', s => s.delete(id), RECIPES);
 export const listRecipes = async () => ((await run('readonly', s => s.getAll(), RECIPES)) || []).sort((a, b) => b.time - a.time);
+export async function renameRecipe(id, name) {
+  const r = await run('readonly', s => s.get(id), RECIPES);
+  if (!r) return;
+  r.name = name;
+  await run('readwrite', s => s.put(r), RECIPES);
+}

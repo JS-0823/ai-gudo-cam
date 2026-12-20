@@ -1,6 +1,6 @@
 // 필름 색감 보정 — WebGL 셰이더로 폰 안에서 계산 (원본은 IndexedDB 에 따로 보관해서 언제든 되돌리기)
 // 프리셋 값 출처: peva3/EmulsionPresets (MIT) 의 Lightroom 값 → 이 엔진 단위로 그대로 사용
-import { putPhoto, addRecipe, deleteRecipe, listRecipes } from './store.js';
+import { putPhoto, addRecipe, deleteRecipe, listRecipes, renameRecipe } from './store.js';
 
 export const PRESETS = [
   { id: 'portra400', label: '따뜻한 인물 · Portra 400', exposure: 0.50, contrast: -7.5, highlights: -55, shadows: 32, whites: -2, blacks: 12, hsl: { hO: -3, hY: -8, hG: -15, hB: -5, sO: -5, sG: -22.5, sB: -15, lO: 15, lB: -10 }, grade: { shadowH: 210, shadowS: 8, highH: 45, highS: 12 }, grain: 28 },
@@ -279,9 +279,9 @@ export function setupLookEditor({ onCommit, toast }) {
   }
 
   // ----- 내 레시피: 저장 · 적용 · 삭제 (모두 이 폰의 IndexedDB 에 영구 저장) -----
-  async function removeRecipe(id) {
+  async function removeRecipe(id, ask = true) {
     const r = st.recipes.find(x => x.id === id); if (!r) return;
-    if (!confirm(`'${r.name}' 레시피를 지울까요?\n(이미 보정한 사진은 그대로예요)`)) return;
+    if (ask && !confirm(`'${r.name}' 레시피를 지울까요?\n(이미 보정한 사진은 그대로예요)`)) return;
     try { await deleteRecipe(id); } catch (e) { console.error(e); toast('레시피를 지우지 못했어요'); return; }
     if (st.look?.recipe === id) delete st.look.recipe;
     await loadRecipes();
@@ -294,21 +294,43 @@ export function setupLookEditor({ onCommit, toast }) {
     if (isIdentity(prev)) st.x = 50;
     renderChips(); syncControls(); changed();
   }
+  // 이름 입력 창: 새 레시피 저장 / 저장된 레시피 이름 바꾸기(칩을 길게 누르면) 둘 다 이 창으로
   const form = $('recipe-form'), nameIn = $('recipe-name');
+  let editing = null;      // 이름 바꾸는 중인 레시피 id (null = 새로 저장)
+  function openForm(value, editId = null) {
+    editing = editId;
+    nameIn.value = value;
+    $('recipe-form-title').textContent = editId ? '레시피 이름 바꾸기' : '새 레시피 이름';
+    $('recipe-del').hidden = !editId;
+    form.hidden = false; $('recipe-save').hidden = true;
+    form.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    nameIn.focus(); nameIn.select();
+  }
   $('recipe-save').addEventListener('click', () => {
     if (!st.photo) return;
     if (isIdentity(st.look)) { toast('먼저 필름을 고르거나 슬라이더를 움직여 주세요'); return; }
     const l = st.look;
-    nameIn.value = l.recipe ? '' : (l.preset === 'clean' ? '내 보정' : l.preset === 'ai' ? (st.photo.edit?.style || 'AI 추천') : PRESETS.find(p => p.id === l.preset)?.label.split(' · ')[0] || '');
-    form.hidden = false; $('recipe-save').hidden = true;
-    nameIn.focus(); nameIn.select();
+    openForm(l.recipe ? '' : (l.preset === 'clean' ? '내 보정' : l.preset === 'ai' ? (st.photo.edit?.style || 'AI 추천') : PRESETS.find(p => p.id === l.preset)?.label.split(' · ')[0] || ''));
   });
-  const closeForm = () => { form.hidden = true; $('recipe-save').hidden = false; nameIn.blur(); };
+  const closeForm = () => { form.hidden = true; $('recipe-save').hidden = false; editing = null; nameIn.blur(); };
+  $('recipe-del').addEventListener('click', async () => {
+    const id = editing; if (!id) return;
+    const r = st.recipes.find(x => x.id === id);
+    if (!r || !confirm(`'${r.name}' 레시피를 지울까요?\n(이미 보정한 사진은 그대로예요)`)) return;
+    closeForm(); await removeRecipe(id, false);
+  });
   $('recipe-cancel').addEventListener('click', closeForm);
   form.addEventListener('submit', async e => {
     e.preventDefault();
     const name = nameIn.value.trim().slice(0, 14);
     if (!name) { toast('레시피 이름을 넣어 주세요'); nameIn.focus(); return; }
+    if (st.recipes.some(r => r.name === name && r.id !== editing)) { toast('같은 이름의 레시피가 있어요. 다른 이름으로 해 주세요'); nameIn.focus(); return; }
+    if (editing) {
+      const id = editing;
+      try { await renameRecipe(id, name); await loadRecipes(); closeForm(); toast(`이름을 '${name}'(으)로 바꿨어요`); }
+      catch (err) { console.error(err); toast('이름을 바꾸지 못했어요'); }
+      return;
+    }
     const l = st.look;
     if (isIdentity(l)) { closeForm(); return; }
     const recipe = { name, preset: l.preset, strength: l.strength, adj: { ...ZERO_ADJ, ...l.adj } };
@@ -325,12 +347,15 @@ export function setupLookEditor({ onCommit, toast }) {
     } catch (err) { console.error(err); toast('레시피를 저장하지 못했어요'); }
   });
 
-  // 길게 누르면 삭제 (가로 스크롤하면 취소)
+  // 길게 누르면 이름 바꾸기 · 삭제 창 (가로 스크롤하면 취소)
   let press = null;
   $('looks').addEventListener('pointerdown', e => {
     const b = e.target.closest('button.mine'); if (!b || e.target.closest('[data-del]')) return;
     const id = Number(b.dataset.id.slice(2));
-    press = { x: e.clientX, y: e.clientY, fired: false, t: setTimeout(() => { press.fired = true; navigator.vibrate?.(15); removeRecipe(id); }, 550) };
+    press = { x: e.clientX, y: e.clientY, fired: false, t: setTimeout(() => {
+      press.fired = true; navigator.vibrate?.(15);
+      const r = st.recipes.find(x => x.id === id); if (r) openForm(r.name, id);
+    }, 550) };
   });
   const cancelPress = e => { if (press && (!e || e.type !== 'pointermove' || Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10)) { clearTimeout(press.t); if (!press.fired) press = null; } };
   $('looks').addEventListener('pointermove', cancelPress);
@@ -339,7 +364,7 @@ export function setupLookEditor({ onCommit, toast }) {
   $('looks').addEventListener('contextmenu', e => { if (e.target.closest('button.mine')) e.preventDefault(); });
 
   $('looks').addEventListener('click', e => {
-    if (press?.fired) { press = null; return; }      // 길게 눌러 삭제한 직후의 탭은 무시
+    if (press?.fired) { press = null; return; }      // 길게 누른 직후의 탭은 무시
     press = null;
     const del = e.target.closest('[data-del]');
     if (del) { removeRecipe(Number(del.dataset.del)); return; }

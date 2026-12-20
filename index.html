@@ -118,9 +118,13 @@
         <details id="fine"><summary>세부 조정</summary><div id="fine-sliders"></div></details>
         <button id="recipe-save" class="btn-ghost">＋ 내 레시피 저장</button>
         <form id="recipe-form" hidden>
+          <span id="recipe-form-title" class="label">새 레시피 이름</span>
           <input id="recipe-name" maxlength="14" placeholder="이름 (예: 카페 감성)" autocomplete="off" enterkeyhint="done" />
-          <button type="button" id="recipe-cancel" class="btn-ghost">취소</button>
-          <button type="submit" class="btn-accent">저장</button>
+          <div class="recipe-actions">
+            <button type="button" id="recipe-del" class="link-danger" hidden>삭제</button>
+            <button type="button" id="recipe-cancel" class="btn-ghost">취소</button>
+            <button type="submit" class="btn-accent">저장</button>
+          </div>
         </form>
       </div>
       <div id="review"></div>

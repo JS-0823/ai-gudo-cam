@@ -325,8 +325,12 @@ button:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; 
   font-size: 15px; line-height: 1; color: var(--muted); background: rgba(255,255,255,.08); }
 #looks button.mine.on .del { color: var(--accent-ink); background: rgba(0,0,0,.12); }
 #recipe-save { width: 100%; margin-top: 10px; padding: 12px; font-size: 14px; color: var(--accent); }
-#recipe-form { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; margin-top: 10px; }
-#recipe-form input { min-width: 0; padding: 11px 13px; border-radius: 12px; border: 1px solid var(--accent-ring); background: var(--fill);
+#recipe-form { display: grid; gap: 8px; margin-top: 12px; padding: 12px; border-radius: 14px; background: var(--fill); }
+#recipe-form-title { color: var(--accent); }
+.recipe-actions { display: flex; gap: 8px; align-items: center; }
+.recipe-actions .btn-ghost, .recipe-actions .btn-accent { flex: 1; }
+.recipe-actions .link-danger { margin: 0 4px 0 0; padding: 11px 6px; }
+#recipe-form input { min-width: 0; padding: 11px 13px; border-radius: 12px; border: 1px solid var(--accent-ring); background: rgba(0,0,0,.35);
   color: var(--text); font-size: 16px; /* 16px 미만이면 iOS 가 확대 */ }
 #recipe-form input:focus { outline: none; border-color: var(--accent); }
 #recipe-form button { padding: 11px 14px; font-size: 14px; border-radius: 12px; }
