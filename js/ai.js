@@ -128,7 +128,7 @@ export async function reviewPhoto(blob) {
 
 /**
  * 촬영 화면 AI 구도 가이드 — "AI 구도" 버튼을 누르면 한 번 분석해서
- *  구도선 · 피사체 배치(흰 점 → 민트 원, 폰 안에서 실시간 추적) · 줌 영역 · 노출 · 보정 · 한 줄 조언을 보여줘요.
+ *  구도선 · 피사체 배치(흰 점 → 노란 원, 폰 안에서 실시간 추적) · 줌 영역 · 노출 · 보정 · 한 줄 조언을 보여줘요.
  */
 export function setupAI({ video, toast, onPattern, zoomTo, getZoom, suggestWide, setExposure, getPose, haptic }) {
   const vf = $('viewfinder'), advice = $('advice'), aim = $('aim'), zf = $('zoomframe'), aiBtn = $('ai-btn'), expo = $('expo');
@@ -289,7 +289,7 @@ export function setupAI({ video, toast, onPattern, zoomTo, getZoom, suggestWide,
     if (!zoomTo(zoomTarget(z))) toast('두 손가락으로 벌려서 노란 틀만큼 확대해 주세요', 3000);
   });
 
-  // ----- 피사체 배치: 흰 점(지금) → 민트 원(목표), 폰 안에서 초당 15번 추적 -----
+  // ----- 피사체 배치: 흰 점(지금) → 노란 원(목표), 폰 안에서 초당 15번 추적 -----
   function startAim(r) {
     const ring = $('aim-ring');
     ring.style.left = `${r.target.x * 100}%`; ring.style.top = `${r.target.y * 100}%`;
@@ -357,7 +357,7 @@ export function setupAI({ video, toast, onPattern, zoomTo, getZoom, suggestWide,
     const dir = Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 'left' : 'right') : (dy > 0 ? 'up' : 'down');
     const amount = dist > 0.25 ? '많이' : dist > 0.13 ? '조금 더' : '살짝만';
     showNudge(dir, `${dist > 0.25 ? '많이' : dist > 0.13 ? '조금' : '살짝'} ${NUDGE[dir]}`);
-    setAdvice(PHONE[dir][0], `${PHONE[dir][1]} ${amount}`, `${obj(r.subject.label)} 민트 원에 넣어 주세요`);
+    setAdvice(PHONE[dir][0], `${PHONE[dir][1]} ${amount}`, `${obj(r.subject.label)} 노란 원에 넣어 주세요`);
   }
 
   // ----- 하단 조언 띠 -----
@@ -411,7 +411,7 @@ export function setupAI({ video, toast, onPattern, zoomTo, getZoom, suggestWide,
       ${r.appeal && r.tech != null ? `<p class="note">총점 = 기술 ${r.tech}점 × 주제 가중치 ${(0.4 + 0.6 * r.appeal.s / 20).toFixed(2)} — 찍을 만한 주인공이 있어야 점수가 올라가요.</p>` : ''}
       <dl class="ai-list">
         <div><dt>구도</dt><dd><b>${esc(p.name)}</b> ${esc(r.pattern_reason)}</dd></div>
-        <div><dt>배치</dt><dd>${r.has_subject ? `흰 점으로 표시한 ${esc(obj(r.subject.label))} 민트 원으로 옮겨요.` : '뚜렷한 주인공이 없는 장면이에요.'}</dd></div>
+        <div><dt>배치</dt><dd>${r.has_subject ? `흰 점으로 표시한 ${esc(obj(r.subject.label))} 노란 원으로 옮겨요.` : '뚜렷한 주인공이 없는 장면이에요.'}</dd></div>
         <div><dt>줌</dt><dd>${zoomText}</dd></div>
         ${r.metrics ? `<div><dt>실측</dt><dd class="measured">밝기 ${r.metrics.avgLuma} · 날아감 ${r.metrics.highlightClipPct}% · 뭉개짐 ${r.metrics.shadowClipPct}% · 색온도 ${r.metrics.estimatedWarmth > 0 ? '+' : ''}${r.metrics.estimatedWarmth}${r.metrics.roll != null ? ` · 기울기 ${r.metrics.roll}°` : ''}</dd></div>` : ''}
         <div><dt>노출</dt><dd><b>${r.exposure.ev > 0 ? '+' : r.exposure.ev < 0 ? '−' : '±'}${Math.abs(r.exposure.ev).toFixed(1)} EV</b> ${esc(r.exposure.say)}</dd></div>
@@ -423,7 +423,7 @@ export function setupAI({ video, toast, onPattern, zoomTo, getZoom, suggestWide,
   }
 
   /**
-   * 촬영 순간 성장 기록 — 목표 구도 일치율(흰 점 ↔ 민트 원 거리 + 수평) 과
+   * 촬영 순간 성장 기록 — 목표 구도 일치율(흰 점 ↔ 노란 원 거리 + 수평) 과
    * AI 세부 점수에서 배치·수평만 지금 실측으로 바꾼 점수. AI 구도를 안 눌렀으면 null.
    */
   function captureStats() {

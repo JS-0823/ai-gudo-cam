@@ -80,7 +80,7 @@ export class Tracker {
   }
 }
 
-// 정렬 판정 — 흰 점이 민트 원 안(dist < okDist)이면 배치 완료.
+// 정렬 판정 — 흰 점이 노란 원 안(dist < okDist)이면 배치 완료.
 // 수평계가 꺼져 있거나 값이 없으면 수평 조건은 건너뛰고, 있으면 ±1.5° 이내일 때 "완벽"
 export const LEVEL_OK_DEG = 1.5;
 export function judgeAlign(dist, roll, okDist) {

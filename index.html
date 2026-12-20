@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
-  <meta name="theme-color" content="#07110d" />
+  <meta name="theme-color" content="#000000" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -22,7 +22,7 @@
     <img src="icons/icon.svg" alt="" class="start-logo" />
     <h1>AI 구도캠</h1>
     <p>AI 구도를 누르면 구도, 주인공 자리, 줌,<br />노출과 보정까지 한 번에 알려줘요</p>
-    <button id="start-btn" class="btn-mint">카메라 시작</button>
+    <button id="start-btn" class="btn-accent">카메라 시작</button>
     <p class="hint" id="start-hint"></p>
   </section>
 
@@ -87,7 +87,7 @@
     <footer id="controls">
       <button id="thumb-btn" class="round" aria-label="포트폴리오"><img id="thumb" alt="" /><span id="thumb-empty"></span></button>
       <button id="shutter" aria-label="촬영"><span></span></button>
-      <button id="ai-btn" class="round" aria-label="AI 구도 분석">AI<small>구도</small></button>
+      <button id="ai-btn" class="round" aria-label="AI 구도 분석"><svg viewBox="0 0 30 30" aria-hidden="true"><path d="M1 8V3a2 2 0 0 1 2-2h5M22 1h5a2 2 0 0 1 2 2v5M29 22v5a2 2 0 0 1-2 2h-5M8 29H3a2 2 0 0 1-2-2v-5"/></svg><b>AI</b></button>
     </footer>
     </div>
   </main>
@@ -120,7 +120,7 @@
       <div id="review"></div>
       <div class="sheet-actions">
         <button id="preview-review" class="btn-ghost">AI 평가</button>
-        <button id="preview-save" class="btn-mint">사진 앱에 저장</button>
+        <button id="preview-save" class="btn-accent">사진 앱에 저장</button>
       </div>
       <button id="preview-delete" class="link-danger">포트폴리오에서 삭제</button>
     </div>
@@ -141,7 +141,7 @@
     <div class="sheet-card tall">
       <div class="sheet-head"><h2>지금 장면</h2><button class="close" data-close="ai-sheet" aria-label="닫기">✕</button></div>
       <div id="ai-body"></div>
-      <div class="sheet-actions"><button id="ai-clear" class="btn-ghost">가이드 지우기</button><button id="ai-again" class="btn-mint">다시 분석</button></div>
+      <div class="sheet-actions"><button id="ai-clear" class="btn-ghost">가이드 지우기</button><button id="ai-again" class="btn-accent">다시 분석</button></div>
     </div>
   </div>
 
@@ -167,7 +167,7 @@
       <p id="app-version" class="note"></p>
       <div class="sheet-actions">
         <button id="set-test" class="btn-ghost">연결 확인</button>
-        <button id="set-save" class="btn-mint">저장</button>
+        <button id="set-save" class="btn-accent">저장</button>
       </div>
     </div>
   </div>
