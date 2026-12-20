@@ -1,7 +1,7 @@
 // 사진 보관함 — 아이폰 사진 앱처럼 화면 하나씩: gallery(그리드) → viewer(전체화면) → editor(보정)
 // 원본은 IndexedDB 의 photo.original 에 그대로 보존. 여기서 하는 일은 모두 폰 안에서 끝나요 (AI 평가 버튼만 서버 호출)
 import { listPhotos, putPhoto, deletePhoto, prevScore, listRecipes, addRecipe, updateRecipe, deleteRecipe } from './store.js';
-import { setupLookEditor, applyLook, recipeLook, recipeSub, makeRecipe, suggestName, isIdentity, previewRenderer, PRESETS, ADJ_KEYS, ZERO } from './edit.js';
+import { setupLookEditor, applyLook, recipeLook, recipeSub, makeRecipe, suggestName, isIdentity, previewRenderer, PRESETS, adjSlidersHtml, ZERO } from './edit.js';
 import { byId, miniSvg, weeklyChallenge } from './patterns.js';
 import { reviewPhoto, esc } from './ai.js';
 import { ask } from './ui.js';
@@ -180,7 +180,7 @@ export function setupLibrary({ toast, onClose, onChange, setPattern, openSetting
       <div class="rb-prev"><canvas id="rb-canvas"></canvas><span class="rb-tag" id="rb-tag"></span></div>
       <div id="rb-looks" class="rb-looks">${chips.map(([id, a, b]) => `<button data-id="${id}"><b>${esc(a)}</b><small>${esc(b)}</small></button>`).join('')}</div>
       <label class="rb-row" id="rb-strength-row"><span>강도</span><input id="rb-strength" type="range" min="0" max="100" step="1" /><b id="rb-strength-val"></b></label>
-      ${ADJ_KEYS.map(([k, n]) => `<label class="rb-row"><span>${n}</span><input type="range" min="-100" max="100" step="1" data-k="${k}" /><b data-v="${k}"></b></label>`).join('')}
+      ${adjSlidersHtml('rb-row')}
       <form id="rb-form" class="pn-form rb-form">
         <input id="rb-name" maxlength="14" placeholder="이름 (예: 카페 감성)" autocomplete="off" enterkeyhint="done" value="${r ? esc(r.name) : ''}" />
         <button type="submit" class="btn-accent">${r ? '저장' : '레시피 저장'}</button>

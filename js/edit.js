@@ -11,9 +11,22 @@ export const PRESETS = [
   { id: 'classic_neg', label: '빈티지 감성 · Classic Neg', exposure: 0.15, contrast: 24, highlights: -38, shadows: 15, blacks: -5, saturation: 5, hsl: { hR: 24, hG: -19, hB: -19, sR: -29, sO: -14, sY: -34, sG: -19, sB: -14, lO: 5 }, grade: { shadowH: 160, shadowS: 19, highH: 330, highS: 9.5 }, grain: 39 },
   { id: 'pro400h', label: '청량 파스텔 · Pro 400H', exposure: 0.48, contrast: -19, highlights: -50, shadows: 33, whites: -5, blacks: -15, hsl: { hG: -20, hB: -5, sO: -15, sG: -24, sB: -18, lO: 10 }, grade: { shadowH: 190, shadowS: 8, highH: 45, highS: 5 }, grain: 21 },
 ];
-// 세부 조정 6개 (-100~100) — AI 보정 레시피와 같은 이름
+// 세부 조정 — 아이폰 사진 앱 보정 항목 전부 (같은 순서·이름). [키, 이름, 최솟값] (선명도·정의·노이즈 감소는 0~100)
 export const ZERO = () => ({ ...ZERO_ADJ });
-export const ADJ_KEYS = [['exposure', '노출'], ['highlights', '하이라이트'], ['shadows', '그림자'], ['contrast', '대비'], ['saturation', '채도'], ['warmth', '따뜻함']];
+export const ADJ_KEYS = [
+  ['exposure', '노출', -100], ['brilliance', '휘도', -100], ['highlights', '하이라이트', -100], ['shadows', '그림자', -100],
+  ['contrast', '대비', -100], ['brightness', '밝기', -100], ['blackpoint', '블랙 포인트', -100],
+  ['saturation', '채도', -100], ['vibrance', '활기', -100], ['warmth', '따뜻함', -100], ['tint', '색조', -100],
+  ['sharpness', '선명도', 0], ['definition', '정의', 0], ['noise', '노이즈 감소', 0], ['vignette', '비네트', -100],
+];
+export const ADJ_GROUPS = [['빛', ['exposure', 'brilliance', 'highlights', 'shadows', 'contrast', 'brightness', 'blackpoint']],
+  ['색', ['saturation', 'vibrance', 'warmth', 'tint']], ['디테일', ['sharpness', 'definition', 'noise', 'vignette']]];
+/** 세부 조정 슬라이더 묶음 HTML (편집 화면 · 레시피 만들기 공통) */
+export function adjSlidersHtml(rowClass) {
+  const by = Object.fromEntries(ADJ_KEYS.map(a => [a[0], a]));
+  return ADJ_GROUPS.map(([g, keys]) => `<div class="adj-group"><span class="label adj-label">${g}</span>${keys.map(k => { const [, n, min] = by[k];
+    return `<label class="${rowClass}"><span>${n}</span><input type="range" min="${min}" max="100" step="1" value="0" data-k="${k}" /><b data-v="${k}">0</b></label>`; }).join('')}</div>`).join('');
+}
 const ZERO_ADJ = Object.fromEntries(ADJ_KEYS.map(([k]) => [k, 0]));
 const BANDS = ['R', 'O', 'Y', 'G', 'A', 'B', 'P', 'M'];
 const BAND_HUE = [0, 30, 60, 120, 180, 220, 275, 320, 360];
@@ -32,8 +45,11 @@ export function buildParams(look, aiEdit) {
   return {
     ev: b('exposure') + a.exposure / 100,
     contrast: clamp(b('contrast') + a.contrast), highlights: clamp(b('highlights') + a.highlights), shadows: clamp(b('shadows') + a.shadows),
-    whites: b('whites'), blacks: b('blacks'), saturation: clamp(b('saturation') + a.saturation), vibrance: b('vibrance'),
+    whites: b('whites'), blacks: b('blacks'), saturation: clamp(b('saturation') + a.saturation),
     temp: clamp(b('temp') + a.warmth),
+    vibrance: b('vibrance') + a.vibrance,
+    bri: a.brilliance / 100, brt: a.brightness / 100, bp: a.blackpoint / 100, tint: a.tint / 100,
+    shp: a.sharpness / 100, dfn: a.definition / 100, nr: a.noise / 100, vig: a.vignette / 100,
     hue: band('h'), sat: band('s'), lum: band('l'),
     shadowH: gr.shadowH || 0, shadowS: (gr.shadowS || 0) * k, highH: gr.highH || 0, highS: (gr.highS || 0) * k,
     grain: (base.grain || 0) * k,
@@ -72,6 +88,7 @@ varying vec2 v;
 uniform sampler2D img;
 uniform vec2 res;
 uniform float ev, ct, hi, sh, wh, bl, sat, vib, temp, grain, seed;
+uniform float bri, brt, bp, tint, shp, dfn, nr, vig;
 uniform float C[9], H[9], S[9], L[9];
 uniform vec3 shT, hiT; uniform float shA, hiA;
 const vec3 LW = vec3(.2126, .7152, .0722);
@@ -85,14 +102,41 @@ float tone(float x){
   x += hi * pow(x, 3.) * (1. - x) * 1.6;            // 하이라이트
   x += wh * smoothstep(.55, 1., x) * .12;           // 흰색 계열
   x += bl * (1. - smoothstep(0., .45, x)) * .10;    // 검정 계열
+  x += bri * ((1. - x) * (1. - x) * x * .9 - x * x * (1. - x) * .45);   // 휘도: 어두운 곳 올리고 밝은 곳 눌러서 디테일
   x = (x - .5) * (1. + ct * .6) + .5;               // 대비
+  x = pow(clamp(x, 0., 1.), exp2(-brt * .7));        // 밝기 (중간톤)
+  float b0 = bp * .12; x = (x - b0) / (1. - b0);    // 블랙 포인트
   return clamp(x, 0., 1.);
 }
 float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233)) + seed) * 43758.5453); }
 void main(){
   vec3 c = texture2D(img, v).rgb;
+  float gs = max(1., max(res.x, res.y) / 1600.);
+  if (shp > 0. || nr > 0. || dfn > 0.) {
+    vec2 px = gs / res;
+    vec3 sum = vec3(0.); float wsum = 0.; vec3 nb = vec3(0.);
+    for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) {   // 3×3 이웃
+      if (i == 0 && j == 0) continue;
+      vec3 s = texture2D(img, v + vec2(float(i), float(j)) * px).rgb;
+      nb += s;
+      float w = exp(-dot(s - c, s - c) * 60.);                        // 노이즈 감소: 비슷한 색만 섞기 (윤곽 보존)
+      sum += s * w; wsum += w;
+    }
+    nb /= 8.;
+    if (nr > 0.) c = mix(c, (c + sum) / (1. + wsum), nr * .85);
+    if (shp > 0.) c += (c - nb) * shp * 1.6;                            // 선명도
+    if (dfn > 0.) {                                                     // 정의: 넓은 범위 국소 대비
+      vec3 wide = vec3(0.);
+      for (int k = 0; k < 8; k++) { float a = float(k) * .785398; wide += texture2D(img, v + vec2(cos(a), sin(a)) * px * 14.).rgb; }
+      wide /= 8.;
+      float yc = dot(c, LW), yw = dot(wide, LW);
+      c += (yc - yw) * dfn * .9 * (1. - abs(yc - .5) * 1.2);
+    }
+    c = clamp(c, 0., 1.);
+  }
   c = pow(pow(c, vec3(2.2)) * exp2(ev), vec3(1. / 2.2));            // 노출 (스톱)
   c += vec3(.07, .018, -.07) * temp;                                  // 따뜻함
+  c += vec3(.035, -.05, .035) * tint;                                 // 색조 (- 초록 / + 마젠타)
   c = vec3(tone(c.r), tone(c.g), tone(c.b));
   vec3 h = rgb2hsv(clamp(c, 0., 1.));
   float deg = h.x * 360., hs = 0., ss = 0., ls = 0.;
@@ -109,7 +153,9 @@ void main(){
   float y = dot(c, LW);
   c += (shT - dot(shT, LW)) * shA * .6 * pow(1. - y, 2.);             // 스플릿 톤: 그림자
   c += (hiT - dot(hiT, LW)) * hiA * .6 * pow(y, 2.);                  // 스플릿 톤: 하이라이트
-  float gs = max(1., max(res.x, res.y) / 1600.);
+  vec2 q = (v - .5) * vec2(res.x / max(res.x, res.y), res.y / max(res.x, res.y)) * 2.;
+  float vf = smoothstep(.35, 1.15, length(q));                         // 비네트 (+ 어둡게 / - 밝게)
+  c = vig > 0. ? c * (1. - vig * .7 * vf) : c + (1. - c) * (-vig) * .55 * vf;
   c += (hash(floor(gl_FragCoord.xy / gs)) - .5) * grain * .1 * (1. - abs(y - .5) * 1.4);   // 필름 입자
   gl_FragColor = vec4(clamp(c, 0., 1.), 1.);
 }`;
@@ -152,7 +198,7 @@ export class FilmEngine {
     const { gl, u } = this;
     gl.uniform2f(u('res'), this.canvas.width, this.canvas.height);
     for (const [n, val] of [['ev', P.ev], ['ct', P.contrast / 100], ['hi', P.highlights / 100], ['sh', P.shadows / 100], ['wh', P.whites / 100], ['bl', P.blacks / 100],
-      ['sat', P.saturation], ['vib', P.vibrance], ['temp', P.temp / 100], ['grain', P.grain / 100], ['seed', 3.17], ['shA', P.shadowS / 100], ['hiA', P.highS / 100]]) gl.uniform1f(u(n), val);
+      ['sat', P.saturation], ['vib', P.vibrance], ['bri', P.bri], ['brt', P.brt], ['bp', P.bp], ['tint', P.tint], ['shp', P.shp], ['dfn', P.dfn], ['nr', P.nr], ['vig', P.vig], ['temp', P.temp / 100], ['grain', P.grain / 100], ['seed', 3.17], ['shA', P.shadowS / 100], ['hiA', P.highS / 100]]) gl.uniform1f(u(n), val);
     gl.uniform1fv(u('H'), P.hue); gl.uniform1fv(u('S'), P.sat); gl.uniform1fv(u('L'), P.lum);
     gl.uniform3fv(u('shT'), hueRGB(P.shadowH)); gl.uniform3fv(u('hiT'), hueRGB(P.highH));
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -167,16 +213,44 @@ function renderCPU(src, w, h, P, out) {
   const ex = 2 ** P.ev, s = P.shadows / 100, hi = P.highlights / 100, ct = 1 + P.contrast / 100 * 0.6;
   for (let i = 0; i < 256; i++) {
     let x = Math.min(1, (i / 255) ** 2.2 * ex) ** (1 / 2.2);
-    x += s * (1 - x) ** 3 * x * 1.6; x += hi * x ** 3 * (1 - x) * 1.6; x = (x - 0.5) * ct + 0.5;
+    x += s * (1 - x) ** 3 * x * 1.6; x += hi * x ** 3 * (1 - x) * 1.6;
+    x += P.bri * ((1 - x) ** 2 * x * 0.9 - x * x * (1 - x) * 0.45); x = (x - 0.5) * ct + 0.5;
+    x = Math.min(1, Math.max(0, x)) ** (2 ** (-P.brt * 0.7)); const b0 = P.bp * 0.12; x = (x - b0) / (1 - b0);
     lut[i] = Math.min(1, Math.max(0, x)) * 255;
   }
-  const sat = 1 + P.saturation / 100, t = P.temp / 100 * 18;
+  const sat = 1 + P.saturation / 100 + P.vibrance / 200, t = P.temp / 100 * 18, tn = P.tint * 10;
   for (let i = 0; i < d.length; i += 4) {
     let r = lut[d[i]], g = lut[d[i + 1]], b = lut[d[i + 2]];
     const y = r * 0.299 + g * 0.587 + b * 0.114;
-    d[i] = y + (r - y) * sat + t; d[i + 1] = y + (g - y) * sat + t * 0.25; d[i + 2] = y + (b - y) * sat - t;
+    d[i] = y + (r - y) * sat + t; d[i + 1] = y + (g - y) * sat + t * 0.25 - tn; d[i + 2] = y + (b - y) * sat - t + tn * 0.7;
   }
   ctx.putImageData(img, 0, 0);
+}
+
+/** 자동 보정값 계산 (64px 로 줄여서 밝기 분포·채도 보기) */
+function autoAdjust(src) {
+  const c = document.createElement('canvas'); const k = 64 / Math.max(src.width, src.height);
+  c.width = Math.max(1, Math.round(src.width * k)); c.height = Math.max(1, Math.round(src.height * k));
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(src, 0, 0, c.width, c.height);
+  const d = g.getImageData(0, 0, c.width, c.height).data, ys = [];
+  let satSum = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i] / 255, gg = d[i + 1] / 255, b = d[i + 2] / 255, mx = Math.max(r, gg, b), mn = Math.min(r, gg, b);
+    ys.push(0.2126 * r + 0.7152 * gg + 0.0722 * b); satSum += mx ? (mx - mn) / mx : 0;
+  }
+  ys.sort((a, b) => a - b);
+  const q = t => ys[Math.min(ys.length - 1, Math.floor(t * ys.length))];
+  const p2 = q(0.02), p10 = q(0.1), p50 = q(0.5), p90 = q(0.9), p98 = q(0.98), sat = satSum / ys.length;
+  const r = v => Math.round(clamp(v));
+  return {
+    exposure: r((0.46 - p50) * 110),
+    brilliance: r(p90 - p10 < 0.55 ? 18 : 8),
+    highlights: r(p98 > 0.96 ? -35 : p98 > 0.9 ? -15 : 0),
+    shadows: r(p10 < 0.08 ? 30 : p10 < 0.15 ? 15 : 0),
+    contrast: r(p90 - p10 < 0.5 ? 12 : 0),
+    blackpoint: r(p2 > 0.05 ? Math.min(25, p2 * 200) : 0),
+    vibrance: r(sat < 0.25 ? 25 : sat < 0.4 ? 12 : 0),
+  };
 }
 
 let exportEngine;
@@ -245,8 +319,7 @@ export function setupLookEditor({ onCommit, toast }) {
   const loadRecipes = async () => { try { st.recipes = await listRecipes(); } catch (e) { console.warn(e); st.recipes = []; } if (st.photo) renderChips(); };
   loadRecipes();
 
-  fine.innerHTML = ADJ_KEYS.map(([k, n]) => `
-    <label class="fine-row"><span>${n}</span><input type="range" min="-100" max="100" step="1" value="0" data-k="${k}" /><b data-v="${k}">0</b></label>`).join('');
+  fine.innerHTML = `<button type="button" id="auto-adj" class="auto-btn">✦ 자동</button>` + adjSlidersHtml('fine-row');
 
   const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   // 칩 순서: 깨끗한 원본 · AI 추천 · 내 레시피(최근 저장 순) · 기본 필름 6종
@@ -269,6 +342,7 @@ export function setupLookEditor({ onCommit, toast }) {
   async function open(photo) {
     st.photo = photo; st.ver++;
     // 취소하면 되돌릴 수 있게 편집 시작 시점 상태를 기억
+    st.autoPrev = null; $('auto-adj').classList.remove('on');
     st.snap = { blob: photo.blob, original: photo.original ?? null, look: photo.look ?? null }; st.dirty = false;
     if (!$('recipe-form').hidden) { $('recipe-form').hidden = true; $('recipe-save').hidden = false; }
     st.orig = photo.original || photo.blob;
@@ -430,9 +504,23 @@ export function setupLookEditor({ onCommit, toast }) {
     const i = e.target.closest('input'); if (!i || !st.photo) return;
     st.look ||= { preset: 'clean', strength: DEFAULT_STRENGTH, adj: { ...ZERO_ADJ } };
     st.look.adj = { ...ZERO_ADJ, ...st.look.adj, [i.dataset.k]: Number(i.value) };
+    if (st.autoPrev) { st.autoPrev = null; $('auto-adj').classList.remove('on'); }
     if (st.look.recipe) { delete st.look.recipe; renderChips(); }
     fine.querySelector(`[data-v="${i.dataset.k}"]`).textContent = i.value;
     changed();
+  });
+  // 자동: 사진 밝기 분포를 보고 노출·하이라이트·그림자·블랙 포인트·활기를 맞추기 (폰 안에서 계산, 다시 누르면 해제)
+  $('auto-adj').addEventListener('click', () => {
+    if (!st.photo || !st.src) return;
+    st.look ||= { preset: 'clean', strength: DEFAULT_STRENGTH, adj: { ...ZERO_ADJ } };
+    if (st.autoPrev) { st.look.adj = st.autoPrev; st.autoPrev = null; $('auto-adj').classList.remove('on'); }
+    else {
+      st.autoPrev = { ...ZERO_ADJ, ...st.look.adj };
+      st.look.adj = { ...st.autoPrev, ...autoAdjust(st.src.c) };
+      $('auto-adj').classList.add('on');
+    }
+    if (st.look.recipe) { delete st.look.recipe; renderChips(); }
+    syncControls(); changed();
   });
   fine.addEventListener('dblclick', e => { const i = e.target.closest('input'); if (i) { i.value = 0; i.dispatchEvent(new Event('input', { bubbles: true })); } });
 

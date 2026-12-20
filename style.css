@@ -560,3 +560,9 @@ button:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; 
 .rb-row.off { opacity: .4; pointer-events: none; }
 .rb-form { margin-top: 14px; }
 .rb-del { display: block; margin: 12px auto 0; }
+/* 세부 조정 묶음 (빛 · 색 · 디테일) + 자동 */
+.adj-group { margin-top: 10px; }
+.adj-label { display: block; margin: 4px 0 2px; color: var(--accent); }
+.auto-btn { margin: 6px 0 2px; padding: 8px 14px; border-radius: 17px; background: var(--fill); font-size: 13.5px; font-weight: 600; color: var(--text); }
+.auto-btn.on { background: var(--accent); color: var(--accent-ink); }
+.fine-row { margin-top: 2px !important; }
