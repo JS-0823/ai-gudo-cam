@@ -150,6 +150,10 @@
         <button id="e-done" class="bar-btn accent">완료</button>
       </header>
       <div class="lib-scroll">
+        <div class="e-tools">
+          <button id="e-reset" class="bar-btn sm">모두 초기화</button>
+          <button id="e-orig" class="bar-btn sm" aria-label="꾹 누르는 동안 원본 보기">원본 보기</button>
+        </div>
         <!-- 원본(아래) ↔ 보정(위, 손잡이 오른쪽) 비교 -->
         <div id="cmp">
           <img id="preview-img" alt="사진" />
@@ -159,7 +163,13 @@
         <div id="editor">
           <div id="looks" role="group" aria-label="필름 색감"></div>
           <label id="strength-row"><span>강도</span><input id="strength" type="range" min="0" max="100" step="1" value="80" /><b id="strength-val">80%</b></label>
-          <details id="fine"><summary>세부 조정</summary><div id="fine-sliders"></div></details>
+          <!-- 조정: 아이콘 줄(가로 스크롤) + 고른 항목 슬라이더 1개 -->
+          <div id="adj-slider">
+            <span id="adj-name">노출</span>
+            <input id="adj-range" type="range" min="-100" max="100" step="1" value="0" aria-label="조정 값" />
+            <b id="adj-val" title="두 번 탭하면 0">0</b>
+          </div>
+          <div id="adj-dials" role="toolbar" aria-label="조정 항목"></div>
           <button id="recipe-save" class="btn-ghost">＋ 내 레시피 저장</button>
           <form id="recipe-form" hidden>
             <span id="recipe-form-title" class="label">새 레시피 이름</span>

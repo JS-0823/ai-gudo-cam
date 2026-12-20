@@ -16,11 +16,33 @@ export const ZERO = () => ({ ...ZERO_ADJ });
 export const ADJ_KEYS = [
   ['exposure', '노출', -100], ['brilliance', '휘도', -100], ['highlights', '하이라이트', -100], ['shadows', '그림자', -100],
   ['contrast', '대비', -100], ['brightness', '밝기', -100], ['blackpoint', '블랙 포인트', -100],
-  ['saturation', '채도', -100], ['vibrance', '활기', -100], ['warmth', '따뜻함', -100], ['tint', '색조', -100],
-  ['sharpness', '선명도', 0], ['definition', '정의', 0], ['noise', '노이즈 감소', 0], ['vignette', '비네트', -100],
+  ['saturation', '채도', -100], ['vibrance', '색 선명도', -100], ['warmth', '따뜻함', -100], ['tint', '색조', -100],
+  ['sharpness', '선명하게', 0], ['definition', '명료도', 0], ['noise', '노이즈 감소', 0], ['vignette', '비네팅', -100],
+  ['grain', '필름 그레인', 0],
 ];
 export const ADJ_GROUPS = [['빛', ['exposure', 'brilliance', 'highlights', 'shadows', 'contrast', 'brightness', 'blackpoint']],
-  ['색', ['saturation', 'vibrance', 'warmth', 'tint']], ['디테일', ['sharpness', 'definition', 'noise', 'vignette']]];
+  ['색', ['saturation', 'vibrance', 'warmth', 'tint']], ['디테일', ['sharpness', 'definition', 'noise', 'vignette', 'grain']]];
+// 항목별 아이콘 (아이폰 사진 앱처럼 원 안의 간단한 기호)
+const I = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+export const ADJ_ICONS = {
+  auto: I('<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M18 16l.7 1.8 1.8.7-1.8.7L18 21l-.7-1.8-1.8-.7 1.8-.7z"/>'),
+  exposure: I('<circle cx="12" cy="12" r="8"/><path d="M8 9.5h4M10 7.5v4M12.5 15h4"/>'),
+  brilliance: I('<circle cx="12" cy="12" r="7"/><path d="M12 5a7 7 0 0 1 0 14z" class="fill"/>'),
+  highlights: I('<circle cx="12" cy="12" r="7"/><path d="M6 9h12M5.3 12h13.4M6 15h12" opacity=".0"/><path d="M12 5a7 7 0 0 1 6.6 4.7H5.4A7 7 0 0 1 12 5z" class="fill"/>'),
+  shadows: I('<circle cx="12" cy="12" r="7"/><path d="M5.4 14.3h13.2A7 7 0 0 1 12 19a7 7 0 0 1-6.6-4.7z" class="fill"/>'),
+  contrast: I('<circle cx="12" cy="12" r="7"/><path d="M12 5a7 7 0 0 0 0 14z" class="fill"/>'),
+  brightness: I('<circle cx="12" cy="12" r="3.5"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6L18 18M6 18l1.4-1.4M16.6 7.4L18 6"/>'),
+  blackpoint: I('<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3.5" class="fill"/>'),
+  saturation: I('<circle cx="9.5" cy="10" r="4.5"/><circle cx="14.5" cy="10" r="4.5"/><circle cx="12" cy="14.5" r="4.5"/>'),
+  vibrance: I('<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1.2" class="fill"/>'),
+  warmth: I('<path d="M10 14.5V5.5a2 2 0 0 1 4 0v9a3.5 3.5 0 1 1-4 0z"/><path d="M12 9v7"/>'),
+  tint: I('<path d="M12 4s5.5 6 5.5 9.5a5.5 5.5 0 0 1-11 0C6.5 10 12 4 12 4z"/>'),
+  sharpness: I('<path d="M12 4l8 15H4z"/>'),
+  definition: I('<path d="M12 4l8 15H4z"/><path d="M12 4v15" /><path d="M12 4l8 15h-8z" class="fill"/>'),
+  noise: I('<circle cx="7" cy="7" r="1.2" class="fill"/><circle cx="12" cy="7" r="1.2" class="fill"/><circle cx="17" cy="7" r="1.2" class="fill"/><circle cx="7" cy="12" r="1.2" class="fill"/><circle cx="12" cy="12" r="1.2" class="fill"/><circle cx="17" cy="12" r="1.2" class="fill"/><circle cx="7" cy="17" r="1.2" class="fill"/><circle cx="12" cy="17" r="1.2" class="fill"/><circle cx="17" cy="17" r="1.2" class="fill"/>'),
+  vignette: I('<rect x="4" y="5" width="16" height="14" rx="2"/><ellipse cx="12" cy="12" rx="5" ry="4"/>'),
+  grain: I('<circle cx="7" cy="8" r="1" class="fill"/><circle cx="13" cy="6.5" r="1.3" class="fill"/><circle cx="17.5" cy="10" r=".9" class="fill"/><circle cx="9.5" cy="12.5" r="1.4" class="fill"/><circle cx="15" cy="14" r="1.1" class="fill"/><circle cx="6.5" cy="17" r="1.2" class="fill"/><circle cx="11.5" cy="18" r=".9" class="fill"/><circle cx="17" cy="18" r="1.3" class="fill"/>'),
+};
 /** 세부 조정 슬라이더 묶음 HTML (편집 화면 · 레시피 만들기 공통) */
 export function adjSlidersHtml(rowClass) {
   const by = Object.fromEntries(ADJ_KEYS.map(a => [a[0], a]));
@@ -52,7 +74,7 @@ export function buildParams(look, aiEdit) {
     shp: a.sharpness / 100, dfn: a.definition / 100, nr: a.noise / 100, vig: a.vignette / 100,
     hue: band('h'), sat: band('s'), lum: band('l'),
     shadowH: gr.shadowH || 0, shadowS: (gr.shadowS || 0) * k, highH: gr.highH || 0, highS: (gr.highS || 0) * k,
-    grain: (base.grain || 0) * k,
+    grain: (base.grain || 0) * k + a.grain,
   };
 }
 export const isIdentity = look => !look || ((look.preset === 'clean' || look.strength === 0) && ADJ_KEYS.every(([key]) => !(look.adj?.[key])));
@@ -185,6 +207,7 @@ export class FilmEngine {
   /** src(이미지·캔버스) 를 w×h 로 올리기 */
   setSource(src, w, h) {
     const gl = this.gl;
+    this.w = w; this.h = h;
     this.canvas.width = w; this.canvas.height = h;
     gl.viewport(0, 0, w, h);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, src);
@@ -194,8 +217,13 @@ export class FilmEngine {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 1, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array(3));
     this.canvas.width = this.canvas.height = 1;
   }
-  render(P) {
+  /** scale < 1: 끄는 동안 낮은 해상도로 그려서 부드럽게 (텍스처는 그대로, 그리는 픽셀만 줄이기) */
+  render(P, scale = 1) {
     const { gl, u } = this;
+    if (this.w) {
+      const w = Math.max(1, Math.round(this.w * scale)), h = Math.max(1, Math.round(this.h * scale));
+      if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; gl.viewport(0, 0, w, h); }
+    }
     gl.uniform2f(u('res'), this.canvas.width, this.canvas.height);
     for (const [n, val] of [['ev', P.ev], ['ct', P.contrast / 100], ['hi', P.highlights / 100], ['sh', P.shadows / 100], ['wh', P.whites / 100], ['bl', P.blacks / 100],
       ['sat', P.saturation], ['vib', P.vibrance], ['bri', P.bri], ['brt', P.brt], ['bp', P.bp], ['tint', P.tint], ['shp', P.shp], ['dfn', P.dfn], ['nr', P.nr], ['vig', P.vig], ['temp', P.temp / 100], ['grain', P.grain / 100], ['seed', 3.17], ['shA', P.shadowS / 100], ['hiA', P.highS / 100]]) gl.uniform1f(u(n), val);
@@ -312,14 +340,19 @@ const PREVIEW_SIDE = 1600;
 
 export function setupLookEditor({ onCommit, toast }) {
   const cmp = $('cmp'), img = $('preview-img'), cv = $('edit-canvas'), handle = $('cmp-handle');
-  const strength = $('strength'), fine = $('fine-sliders');
+  const strength = $('strength'), dials = $('adj-dials'), range = $('adj-range');
   let engine = null;
   try { engine = new FilmEngine(cv); if (!engine.ok) engine = null; } catch (e) { console.warn(e); engine = null; }
   const st = { photo: null, orig: null, look: null, src: null, url: null, raf: 0, timer: 0, chain: Promise.resolve(), busy: 0, ver: 0, x: 50, recipes: [] };
   const loadRecipes = async () => { try { st.recipes = await listRecipes(); } catch (e) { console.warn(e); st.recipes = []; } if (st.photo) renderChips(); };
   loadRecipes();
 
-  fine.innerHTML = `<button type="button" id="auto-adj" class="auto-btn">✦ 자동</button>` + adjSlidersHtml('fine-row');
+  // 아이폰 사진 앱처럼: 원형 아이콘 가로 줄 + 고른 항목의 슬라이더 1개
+  const MIN = Object.fromEntries(ADJ_KEYS.map(([k, , m]) => [k, m]));
+  const NAME = Object.fromEntries(ADJ_KEYS.map(([k, n]) => [k, n]));
+  dials.innerHTML = `<button type="button" class="dial" data-k="auto" aria-label="자동"><span class="ring">${ADJ_ICONS.auto}</span><small>자동</small><b data-dv="auto">&nbsp;</b></button>`
+    + ADJ_KEYS.map(([k, n]) => `<button type="button" class="dial" data-k="${k}" aria-label="${n}"><span class="ring">${ADJ_ICONS[k]}</span><small>${n}</small><b data-dv="${k}">0</b></button>`).join('');
+  st.key = 'exposure';
 
   const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   // 칩 순서: 깨끗한 원본 · AI 추천 · 내 레시피(최근 저장 순) · 기본 필름 6종
@@ -336,13 +369,15 @@ export function setupLookEditor({ onCommit, toast }) {
     const l = st.look || { preset: 'clean', strength: DEFAULT_STRENGTH, adj: ZERO_ADJ };
     strength.value = l.strength; $('strength-val').textContent = `${l.strength}%`;
     $('strength-row').classList.toggle('off', l.preset === 'clean');
-    fine.querySelectorAll('input').forEach(i => { i.value = l.adj?.[i.dataset.k] || 0; fine.querySelector(`[data-v="${i.dataset.k}"]`).textContent = i.value; });
+    for (const [k] of ADJ_KEYS) paintDial(k, l.adj?.[k] || 0);
+    dials.querySelector('[data-k="auto"]').classList.toggle('on', Boolean(st.autoPrev));
+    selectKey(st.key, false);
   }
 
   async function open(photo) {
     st.photo = photo; st.ver++;
     // 취소하면 되돌릴 수 있게 편집 시작 시점 상태를 기억
-    st.autoPrev = null; $('auto-adj').classList.remove('on');
+    st.autoPrev = null;
     st.snap = { blob: photo.blob, original: photo.original ?? null, look: photo.look ?? null }; st.dirty = false;
     if (!$('recipe-form').hidden) { $('recipe-form').hidden = true; $('recipe-save').hidden = false; }
     st.orig = photo.original || photo.blob;
@@ -364,14 +399,16 @@ export function setupLookEditor({ onCommit, toast }) {
     draw();
   }
 
-  function draw() {
+  // fast: 슬라이더를 끄는 동안엔 절반 해상도로 (손을 떼면 다시 선명하게)
+  function draw(fast = false) {
     cancelAnimationFrame(st.raf);
     st.raf = requestAnimationFrame(() => {
-      const on = !isIdentity(st.look);
+      const on = !isIdentity(st.look) && !st.peek;
       cv.hidden = !on; handle.hidden = !on;
-      if (!on || !st.src) return;
+      if (!on || !st.src || !st.photo) return;
       const P = buildParams(st.look, st.photo.edit);
-      if (engine) engine.render(P); else renderCPU(st.src.c, st.src.c.width, st.src.c.height, P, cv);
+      if (engine) engine.render(P, fast ? 0.5 : 1);
+      else { const s = fast ? (st.src.lo ||= scaled(st.src.c, Math.round(st.src.c.width / 2), Math.round(st.src.c.height / 2))) : st.src.c; renderCPU(s, s.width, s.height, P, cv); }
       setX(st.x);
     });
   }
@@ -382,8 +419,8 @@ export function setupLookEditor({ onCommit, toast }) {
   }
 
   // 바뀔 때마다 미리보기는 즉시, 전체 해상도 저장은 손을 뗀 뒤 잠깐 있다가
-  function changed() {
-    draw();
+  function changed(fast = false) {
+    draw(fast);
     clearTimeout(st.timer);
     st.timer = setTimeout(commit, 700);
   }
@@ -500,29 +537,80 @@ export function setupLookEditor({ onCommit, toast }) {
     if (st.look.recipe) { delete st.look.recipe; renderChips(); }
     changed();
   });
-  fine.addEventListener('input', e => {
-    const i = e.target.closest('input'); if (!i || !st.photo) return;
+  // ----- 조정 항목: 아이콘 줄 · 슬라이더 1개 -----
+  function paintDial(k, v) {
+    const d = dials.querySelector(`[data-k="${k}"]`); if (!d) return;
+    d.querySelector('b').textContent = v > 0 && MIN[k] < 0 ? `+${v}` : v;
+    d.classList.toggle('set', v !== 0);
+  }
+  function selectKey(k, scroll = true) {
+    st.key = k;
+    dials.querySelectorAll('.dial').forEach(d => d.classList.toggle('cur', d.dataset.k === k));
+    const v = st.look?.adj?.[k] || 0;
+    range.min = MIN[k]; range.max = 100; range.value = v;
+    $('adj-name').textContent = NAME[k];
+    $('adj-val').textContent = v > 0 && MIN[k] < 0 ? `+${v}` : v;
+    $('adj-slider').classList.toggle('uni', MIN[k] === 0);
+    range.style.setProperty('--fill', `${(v - MIN[k]) / (100 - MIN[k]) * 100}%`);
+    range.style.setProperty('--zero', `${(0 - MIN[k]) / (100 - MIN[k]) * 100}%`);
+    if (scroll) dials.querySelector(`[data-k="${k}"]`)?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+  }
+  function setAdj(k, v, fast) {
+    if (!st.photo) return;
     st.look ||= { preset: 'clean', strength: DEFAULT_STRENGTH, adj: { ...ZERO_ADJ } };
-    st.look.adj = { ...ZERO_ADJ, ...st.look.adj, [i.dataset.k]: Number(i.value) };
-    if (st.autoPrev) { st.autoPrev = null; $('auto-adj').classList.remove('on'); }
+    st.look.adj = { ...ZERO_ADJ, ...st.look.adj, [k]: v };
+    if (st.autoPrev) { st.autoPrev = null; dials.querySelector('[data-k="auto"]').classList.remove('on'); }
     if (st.look.recipe) { delete st.look.recipe; renderChips(); }
-    fine.querySelector(`[data-v="${i.dataset.k}"]`).textContent = i.value;
-    changed();
+    paintDial(k, v);
+    if (k === st.key) {
+      $('adj-val').textContent = v > 0 && MIN[k] < 0 ? `+${v}` : v;
+      range.style.setProperty('--fill', `${(v - MIN[k]) / (100 - MIN[k]) * 100}%`);
+    }
+    changed(fast);
+  }
+  range.addEventListener('input', () => {
+    let v = Number(range.value);
+    if (MIN[st.key] < 0 && Math.abs(v) <= 2) v = 0;                 // 0 근처에서 살짝 붙기
+    if (v === 0 && Number(range.value) !== 0) range.value = 0;
+    if (v === 0 && (st.look?.adj?.[st.key] || 0) !== 0) navigator.vibrate?.(8);
+    setAdj(st.key, v, true);
   });
-  // 자동: 사진 밝기 분포를 보고 노출·하이라이트·그림자·블랙 포인트·활기를 맞추기 (폰 안에서 계산, 다시 누르면 해제)
-  $('auto-adj').addEventListener('click', () => {
+  range.addEventListener('change', () => draw(false));
+  // 두 번 탭하면 0 으로 (iOS 는 dblclick 이 불안정해서 직접 판정)
+  let lastTap = { k: null, t: 0 };
+  const isDouble = k => { const now = Date.now(), dbl = lastTap.k === k && now - lastTap.t < 320; lastTap = dbl ? { k: null, t: 0 } : { k, t: now }; return dbl; };
+  dials.addEventListener('click', e => {
+    const d = e.target.closest('.dial'); if (!d || !st.photo) return;
+    const k = d.dataset.k;
+    if (k === 'auto') { toggleAuto(); return; }
+    if (isDouble(k) && (st.look?.adj?.[k] || 0) !== 0) { setAdj(k, 0, false); selectKey(k, false); toast(`${NAME[k]} 0 으로`, 900); return; }
+    if (k !== st.key) selectKey(k);
+  });
+  $('adj-val').addEventListener('click', () => {
+    if (isDouble('val:' + st.key) && (st.look?.adj?.[st.key] || 0) !== 0) { setAdj(st.key, 0, false); selectKey(st.key, false); }
+  });
+  // 자동: 사진 밝기 분포를 보고 노출·휘도·하이라이트·그림자·블랙 포인트·색 선명도를 맞추기 (폰 안에서 계산, 다시 누르면 해제)
+  function toggleAuto() {
     if (!st.photo || !st.src) return;
     st.look ||= { preset: 'clean', strength: DEFAULT_STRENGTH, adj: { ...ZERO_ADJ } };
-    if (st.autoPrev) { st.look.adj = st.autoPrev; st.autoPrev = null; $('auto-adj').classList.remove('on'); }
-    else {
-      st.autoPrev = { ...ZERO_ADJ, ...st.look.adj };
-      st.look.adj = { ...st.autoPrev, ...autoAdjust(st.src.c) };
-      $('auto-adj').classList.add('on');
-    }
+    if (st.autoPrev) { st.look.adj = st.autoPrev; st.autoPrev = null; }
+    else { st.autoPrev = { ...ZERO_ADJ, ...st.look.adj }; st.look.adj = { ...st.autoPrev, ...autoAdjust(st.src.c) }; }
     if (st.look.recipe) { delete st.look.recipe; renderChips(); }
     syncControls(); changed();
+  }
+  // 모두 초기화: 필름 · 강도 · 조정 전부 원본으로
+  $('e-reset').addEventListener('click', () => {
+    if (!st.photo || isIdentity(st.look)) { toast('이미 원본 상태예요', 1200); return; }
+    st.look = { preset: 'clean', strength: DEFAULT_STRENGTH, adj: { ...ZERO_ADJ } }; st.autoPrev = null;
+    renderChips(); syncControls(); changed();
+    toast('모두 초기화했어요 · 취소를 누르면 편집 전으로', 1600);
   });
-  fine.addEventListener('dblclick', e => { const i = e.target.closest('input'); if (i) { i.value = 0; i.dispatchEvent(new Event('input', { bubbles: true })); } });
+  // 원본 보기: 꾹 누르는 동안만 보정 전
+  const orig = $('e-orig');
+  const peek = on => { if (st.peek === on) return; st.peek = on; orig.classList.toggle('on', on); draw(); };
+  orig.addEventListener('pointerdown', e => { e.preventDefault(); orig.setPointerCapture?.(e.pointerId); peek(true); });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) orig.addEventListener(ev, () => peek(false));
+  orig.addEventListener('contextmenu', e => e.preventDefault());
 
   // 원본 ↔ 보정 비교: 사진 위를 좌우로 끌기 (세로로 끌면 시트 스크롤)
   let drag = null;
