@@ -47,13 +47,19 @@
         <div id="frame">
         <video id="video" playsinline muted autoplay></video>
         <svg id="grid" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
-        <div id="zoomframe" hidden><i></i><i></i><i></i><i></i><button id="zoom-tag"></button></div>
-        <div id="aim" hidden aria-hidden="true">
-          <svg viewBox="0 0 100 100" preserveAspectRatio="none"><line id="aim-line" /></svg>
-          <div id="aim-ring"></div>
-          <div id="aim-dot" hidden><span id="aim-label"></span></div>
+        <!-- #overlay: 디지털 확대 때 영상과 함께 커지는 층 (구도선은 화면 기준이라 밖에 둠) -->
+        <div id="overlay">
+          <div id="zoomframe" hidden><i></i><i></i><i></i><i></i><button id="zoom-tag"></button></div>
+          <div id="aim" hidden aria-hidden="true">
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none"><g id="aim-cuts"></g><line id="aim-line-bg" /><line id="aim-line" /></svg>
+            <span id="cut-label" hidden></span>
+            <div id="aim-ring"></div>
+            <div id="aim-dot" hidden><span id="aim-label"></span></div>
+          </div>
         </div>
         </div>
+        <div id="nudge" hidden aria-hidden="true"><b id="nudge-glyph"></b><span id="nudge-word"></span></div>
+        <div id="goflash" aria-hidden="true"></div>
         <div id="level" hidden>
           <div id="level-ref"></div>
           <div id="level-line"></div>
@@ -99,10 +105,20 @@
   <div id="preview" class="sheet" hidden>
     <div class="sheet-card tall">
       <div class="sheet-head"><h2 id="preview-title">방금 찍은 사진</h2><button class="close" data-close="preview" aria-label="닫기">✕</button></div>
-      <img id="preview-img" alt="사진" />
+      <!-- 원본(아래) ↔ 보정(위, 손잡이 오른쪽) 비교 -->
+      <div id="cmp">
+        <img id="preview-img" alt="사진" />
+        <canvas id="edit-canvas" hidden></canvas>
+        <div id="cmp-handle" hidden><span class="l">원본</span><i></i><span class="r">보정</span></div>
+        <div id="growth" hidden></div>
+      </div>
+      <div id="editor">
+        <div id="looks" role="group" aria-label="필름 색감"></div>
+        <label id="strength-row"><span>강도</span><input id="strength" type="range" min="0" max="100" step="1" value="80" /><b id="strength-val">80%</b></label>
+        <details id="fine"><summary>세부 조정</summary><div id="fine-sliders"></div></details>
+      </div>
       <div id="review"></div>
       <div class="sheet-actions">
-        <button id="preview-edit" class="btn-ghost" hidden>AI 보정</button>
         <button id="preview-review" class="btn-ghost">AI 평가</button>
         <button id="preview-save" class="btn-mint">사진 앱에 저장</button>
       </div>

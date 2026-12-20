@@ -1,8 +1,8 @@
 // AI 구도캠 — 카메라 · 구도 카탈로그 · 수평계 · 촬영/포트폴리오 · 주간 챌린지
 import { PATTERNS, byId, miniSvg, weeklyChallenge } from './patterns.js';
-import { addPhoto, putPhoto, getPhoto, deletePhoto, listPhotos } from './store.js';
+import { addPhoto, putPhoto, getPhoto, deletePhoto, listPhotos, prevScore } from './store.js';
 import { setupAI, reviewPhoto, esc } from './ai.js';
-import { applyEdit } from './edit.js';
+import { setupLookEditor } from './edit.js';
 
 const $ = id => document.getElementById(id);
 const video = $('video'), viewfinder = $('viewfinder'), stage = $('stage');
@@ -10,6 +10,7 @@ const video = $('video'), viewfinder = $('viewfinder'), stage = $('stage');
 const state = {
   stream: null,
   pattern: localStorage.getItem('pattern') || 'thirds',
+  dz: 1, hwZoom: 1,   // 디지털 확대 배율 (카메라 줌 미지원일 때) · 카메라 줌 배율
   tilt: 0, pitch: 0, motionOn: false, orientOn: false, flat: false,
   current: null,      // 지금 보고 있는 사진 { id, blob, time, review }
   currentUrl: null,
@@ -97,26 +98,42 @@ $('lens').addEventListener('click', async e => {
   catch { toast('렌즈를 바꿀 수 없어요'); }
 });
 
-// 두 손가락으로 확대/축소 (카메라가 줌을 지원할 때)
+// 두 손가락으로 확대/축소 — 카메라가 줌을 지원하면 카메라 줌, 아니면 화면 가운데를 키우는 디지털 확대
+// (디지털 확대로 찍으면 보이는 가운데 부분만 잘라서 저장해요)
+const DZ_MAX = 4;
 let zoomCap = null, pinch = null;
 function setupZoom() {
   const track = state.stream.getVideoTracks()[0];
   const c = track?.getCapabilities?.().zoom;
   zoomCap = c && c.max > c.min ? { min: c.min, max: Math.min(c.max, 10), track } : null;
+  state.hwZoom = zoomCap ? (track.getSettings().zoom || zoomCap.min) : 1;
+  setDigitalZoom(1);
+}
+function setDigitalZoom(z) {
+  state.dz = Math.min(DZ_MAX, Math.max(1, z));
+  $('frame').style.setProperty('--dz', state.dz.toFixed(3));
+}
+function setHwZoom(z) {
+  state.hwZoom = Math.min(zoomCap.max, Math.max(zoomCap.min, z));
+  zoomCap.track.applyConstraints({ advanced: [{ zoom: state.hwZoom }] }).catch(() => {});
+}
+const currentZoom = () => (zoomCap ? state.hwZoom : state.dz);
+function showZoomLevel() {
+  const zl = $('zoom-level'); zl.textContent = `${currentZoom().toFixed(1)}×`; zl.hidden = false;
+  clearTimeout(zl._t); zl._t = setTimeout(() => { zl.hidden = true; }, 900);
 }
 viewfinder.addEventListener('touchstart', e => {
-  if (e.touches.length !== 2 || !zoomCap) return;
+  if (e.touches.length !== 2 || !state.stream) return;
   const [a, b] = e.touches;
-  pinch = { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), z: zoomCap.track.getSettings().zoom || zoomCap.min };
+  pinch = { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), z: currentZoom() };
 }, { passive: true });
 viewfinder.addEventListener('touchmove', e => {
   if (!pinch || e.touches.length !== 2) return;
   e.preventDefault();
   const [a, b] = e.touches;
-  const z = Math.min(zoomCap.max, Math.max(zoomCap.min, pinch.z * Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) / pinch.d));
-  zoomCap.track.applyConstraints({ advanced: [{ zoom: z }] }).catch(() => {});
-  const zl = $('zoom-level'); zl.textContent = `${z.toFixed(1)}×`; zl.hidden = false;
-  clearTimeout(zl._t); zl._t = setTimeout(() => { zl.hidden = true; }, 900);
+  const z = pinch.z * Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) / pinch.d;
+  zoomCap ? setHwZoom(z) : setDigitalZoom(z);
+  showZoomLevel();
 }, { passive: false });
 viewfinder.addEventListener('touchend', e => { if (e.touches.length < 2) pinch = null; });
 
@@ -230,14 +247,32 @@ $('shutter').addEventListener('click', async () => {
   const flash = $('flash');
   flash.classList.add('on'); setTimeout(() => flash.classList.remove('on'), 60);
   const c = document.createElement('canvas');
-  c.width = vw; c.height = vh;
-  c.getContext('2d').drawImage(video, 0, 0, vw, vh);
+  // 디지털 확대 중이면 화면에 보이는 가운데만 잘라서
+  const sw = Math.round(vw / state.dz), sh = Math.round(vh / state.dz);
+  c.width = sw; c.height = sh;
+  c.getContext('2d').drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, sw, sh);
+  const stats = ai?.captureStats() || null;              // 성장 기록: 목표 구도 일치율 · 촬영 점수
   const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92));
   if (!blob) { toast('사진을 만들 수 없어요'); return; }
-  const id = await addPhoto(blob, { guide: state.pattern, edit: ai?.lastEdit() || null });
-  await openPhoto(await getPhoto(id), '방금 찍은 사진');
+  const id = await addPhoto(blob, { guide: state.pattern, edit: ai?.lastEdit() || null, match: stats?.match ?? null, score: stats?.score ?? null });
+  const photo = await getPhoto(id);
+  await openPhoto(photo, '방금 찍은 사진');
+  showGrowth(photo);
   refreshThumb();
 });
+
+// 성장 루프: 찍은 직후 미리보기 위에 잠깐 — "목표 구도 일치율 92%" + "78점 (+14점)"
+async function showGrowth(photo) {
+  const el = $('growth');
+  if (photo.score == null) { el.hidden = true; return; }
+  const prev = await prevScore(photo);
+  const d = prev == null ? null : photo.score - prev;
+  el.innerHTML = `${photo.match != null ? `<b>목표 구도 일치율 ${photo.match}%</b>` : ''}
+    <small>촬영 점수 ${photo.score}점${d == null ? '' : ` <span class="${d >= 0 ? 'up' : 'down'}">(${d >= 0 ? '+' : ''}${d}점)</span>`}</small>`;
+  el.classList.remove('out'); el.hidden = false;
+  clearTimeout(el._t);
+  el._t = setTimeout(() => { el.classList.add('out'); el._t = setTimeout(() => { el.hidden = true; }, 500); }, 3500);
+}
 
 async function refreshThumb() {
   const [p] = await listPhotos();
@@ -253,13 +288,21 @@ async function openPhoto(photo, title) {
   if (state.currentUrl) URL.revokeObjectURL(state.currentUrl);
   state.currentUrl = URL.createObjectURL(photo.blob);
   $('preview-title').textContent = title || new Date(photo.time).toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'short' });
-  $('preview-img').src = state.currentUrl;
+  $('growth').hidden = true;
   renderReview(photo.review);
-  const eb = $('preview-edit');
-  eb.hidden = !photo.edit;
-  eb.textContent = photo.original ? '원본으로' : 'AI 보정';
   $('preview').hidden = false;
+  editor.open(photo).catch(e => console.error(e));
 }
+
+// 필름 색감 편집기: 손을 떼면 전체 해상도로 보정해서 저장 (원본은 photo.original 에 보관)
+const editor = setupLookEditor({
+  toast,
+  onCommit: photo => {
+    if (state.current?.id === photo.id) { URL.revokeObjectURL(state.currentUrl); state.currentUrl = URL.createObjectURL(photo.blob); }
+    refreshThumb();
+    if (!$('portfolio').hidden) renderPortfolio();
+  },
+});
 
 function renderReview(r) {
   const btn = $('preview-review');
@@ -295,6 +338,12 @@ $('preview-review').addEventListener('click', async () => {
 // iPhone: 공유 시트 → "이미지 저장". 공유는 탭 직후에만 되므로 파일을 미리 만들어 둔 상태에서 호출
 $('preview-save').addEventListener('click', async () => {
   const photo = state.current; if (!photo) return;
+  if (editor.pending()) {
+    // 보정 마무리 중이면 기다렸다가 (공유 시트는 탭 직후에만 열려서 한 번 더 눌러야 할 수 있어요)
+    await editor.flush();
+    toast('보정을 적용했어요. 한 번 더 눌러 저장해 주세요');
+    return;
+  }
   const file = new File([photo.blob], `AIgudo_${stamp(photo.time)}.jpg`, { type: 'image/jpeg' });
   if (navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file] }); return; }
@@ -303,22 +352,6 @@ $('preview-save').addEventListener('click', async () => {
   const a = document.createElement('a');
   a.href = state.currentUrl; a.download = file.name;
   document.body.appendChild(a); a.click(); a.remove();
-});
-
-// AI 보정: 찍기 전에 AI 가 준 보정값을 적용 (원본은 따로 보관해서 언제든 되돌리기)
-$('preview-edit').addEventListener('click', async () => {
-  const photo = state.current; if (!photo?.edit) return;
-  const btn = $('preview-edit');
-  btn.disabled = true;
-  try {
-    if (photo.original) { photo.blob = photo.original; photo.original = null; }
-    else { btn.textContent = '보정 중…'; photo.original = photo.blob; photo.blob = await applyEdit(photo.blob, photo.edit); }
-    await putPhoto(photo);
-    await openPhoto(photo, $('preview-title').textContent);
-    refreshThumb();
-    if (!$('portfolio').hidden) renderPortfolio();
-  } catch (e) { console.error(e); toast('보정하지 못했어요'); btn.textContent = 'AI 보정'; }
-  finally { btn.disabled = false; }
 });
 
 $('preview-delete').addEventListener('click', async () => {
@@ -404,14 +437,14 @@ const ai = setupAI({
     return true;
   },
   onPattern: id => setPattern(id, true),
-  // AI 가 "여기까지 확대" 를 추천했을 때: 카메라가 줌을 지원하면 그 배율로
-  zoomTo: f => {
+  // AI 가 "여기까지 확대" 를 추천했을 때: 카메라가 줌을 지원하면 탭 한 번에 그 배율로 (target = 절대 배율)
+  zoomTo: target => {
     if (!zoomCap) return false;
-    const cur = zoomCap.track.getSettings().zoom || zoomCap.min;
-    const z = Math.min(zoomCap.max, Math.max(zoomCap.min, cur * f));
-    zoomCap.track.applyConstraints({ advanced: [{ zoom: z }] }).catch(() => {});
+    setHwZoom(target); showZoomLevel();
     return true;
   },
+  // 지금 배율 — supported: 카메라 줌 가능 / dz: 디지털 확대 배율
+  getZoom: () => ({ supported: Boolean(zoomCap), cur: currentZoom(), dz: state.dz }),
   // AI 가 "더 넓게" 를 추천하면 0.5× 버튼을 깜빡여서 알려주기
   suggestWide: on => {
     const b = [...$('lens').querySelectorAll('button')].find(x => x.textContent === '0.5×');
@@ -420,7 +453,7 @@ const ai = setupAI({
 });
 
 // 앱 버전 (⚙︎ 설정 아래에 보여요 — 아이폰에 새 버전이 들어왔는지 확인용)
-const APP_VERSION = 'v16';
+const APP_VERSION = 'v17';
 $('app-version').textContent = `앱 버전 ${APP_VERSION}`;
 
 // 서비스 워커: 새 버전이 설치되면 자동으로 한 번 새로고침해서 바로 반영

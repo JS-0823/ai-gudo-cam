@@ -1,10 +1,11 @@
 // AI 코치 / 사진 평가 — Cloudflare Worker 를 통해 Claude 호출 (API 키는 Worker 에만 있음)
 import { byId } from './patterns.js';
-import { Tracker, judgeAlign } from './track.js';
+import { Tracker, PoseTracker, judgeAlign } from './track.js';
 
 const DEFAULT_URL = 'https://ai-gudo-cam.sinjisub99.workers.dev';
 const COACH_SIDE = 640;      // AI 에 보내는 사진 긴 변 (작을수록 빨라요)
 const AIM_OK = 0.07;         // 목표까지 이만큼(화면 너비 비율) 가까우면 OK
+const NUDGE = { left: '왼쪽', right: '오른쪽', up: '위로', down: '아래로' };
 const PHONE = {
   left: ['←', '폰을 왼쪽으로'], right: ['→', '폰을 오른쪽으로'], up: ['↑', '폰을 위로'], down: ['↓', '폰을 아래로'],
 };
@@ -129,10 +130,14 @@ export async function reviewPhoto(blob) {
  * 촬영 화면 AI 구도 가이드 — "AI 구도" 버튼을 누르면 한 번 분석해서
  *  구도선 · 피사체 배치(흰 점 → 민트 원, 폰 안에서 실시간 추적) · 줌 영역 · 노출 · 보정 · 한 줄 조언을 보여줘요.
  */
-export function setupAI({ video, toast, onPattern, zoomTo, suggestWide, setExposure, getPose, haptic }) {
+export function setupAI({ video, toast, onPattern, zoomTo, getZoom, suggestWide, setExposure, getPose, haptic }) {
   const vf = $('viewfinder'), advice = $('advice'), aim = $('aim'), zf = $('zoomframe'), aiBtn = $('ai-btn'), expo = $('expo');
-  const tracker = new Tracker();
-  const g = { busy: false, last: null, aimRaf: 0, lostSince: 0, pos: null, ctrl: null, perfect: false };
+  const nudge = $('nudge'), cutsG = $('aim-cuts');
+  const tracker = new Tracker(), pose = new PoseTracker();
+  const g = { busy: false, last: null, raf: 0, aimOn: false, usePose: false, lostSince: 0, pos: null, dist: null, ctrl: null, perfect: false, zoomBase: 1, dx: 0, dy: 0 };
+  // 인물 모드면 사람 추적 모델을 미리 내려받아 두기 (실패하면 조용히 조각 추적)
+  const warmPose = () => { if (sceneMode() === 'portrait') pose.init(); };
+  setTimeout(warmPose, 2500);
 
   // ----- 촬영 모드 칩 -----
   const modes = $('modes');
@@ -145,6 +150,7 @@ export function setupAI({ video, toast, onPattern, zoomTo, suggestWide, setExpos
     const b = e.target.closest('button'); if (!b) return;
     localStorage.setItem('scene-mode', b.dataset.id);
     renderModes();
+    warmPose();
     if (g.last) setAdvice('', `${b.textContent} 모드`, 'AI 구도를 누르면 이 모드 규칙으로 다시 봐요');
   });
 
@@ -163,11 +169,14 @@ export function setupAI({ video, toast, onPattern, zoomTo, suggestWide, setExpos
     try {
       const frame = toFrame(video, video.videoWidth, video.videoHeight, COACH_SIDE);
       // 픽셀 실측 + 폰 자세를 같이 보내기 (추가 호출 없음, 같은 요청에 숫자 몇 개만 더해요)
-      const pose = getPose();
-      const metrics = { ...measure(frame.canvas), pitch: pose?.pitch ?? null, roll: pose?.roll ?? null };
+      const p = getPose();
+      const metrics = { ...measure(frame.canvas), pitch: p?.pitch ?? null, roll: p?.roll ?? null };
+      const zi = getZoom();
+      const zoomBase = zi.supported ? zi.cur : 1;    // AI 가 본 화면의 배율 (디지털 확대는 잘라내기 전 전체 화면을 봐요)
       const r = await callWorker('coach', frame, g.ctrl.signal, { metrics });
       r.metrics = metrics;
       g.last = { ...r, thumb: frame.dataUrl };
+      g.zoomBase = zoomBase;
       show(r, frame);
     } catch (e) {
       if (e.name === 'AbortError') setAdvice('!', '응답이 늦어요', 'AI 구도를 다시 눌러 주세요', false, true);
@@ -188,30 +197,95 @@ export function setupAI({ video, toast, onPattern, zoomTo, suggestWide, setExpos
     onPattern(r.pattern);
     $('adv-score-n').textContent = r.score;
     $('adv-ring').style.setProperty('--p', Math.max(0, Math.min(100, r.score)));
-    drawZoom(r.zoom, 0, 0);
     suggestWide(r.zoom.action === 'out');
     // 노출: 0 이 아니면 해 아이콘 칩 (누르면 카메라에 바로 적용, 안 되면 보정 안내)
     if (Math.abs(r.exposure.ev) >= 0.3) {
       $('expo-val').textContent = `${r.exposure.ev > 0 ? '+' : '−'}${Math.abs(r.exposure.ev).toFixed(1)}`;
       expo.classList.remove('applied'); expo.hidden = false;
     } else expo.hidden = true;
-    stopAim();
-    if (r.has_subject && tracker.start(frame.canvas, frame.width, frame.height, r.subject.x, r.subject.y)) startAim(r);
+    stopGuide();
+    g.dx = g.dy = 0;
+    const patchOk = r.has_subject && tracker.start(frame.canvas, frame.width, frame.height, r.subject.x, r.subject.y);
+    // 인물 모드: 얼굴·몸통 랜드마크로 추적 (모델이 아직이면 준비되는 대로 바꿔 타기)
+    g.usePose = r.has_subject && sceneMode() === 'portrait';
+    if (g.usePose) { pose.start(r.subject.x, r.subject.y); pose.init(); }
+    g.aimOn = patchOk || g.usePose;
+    if (g.aimOn) startAim(r);
     else setAdvice(MOVE_GLYPH[r.move] || '✓', r.headline, r.tip, false, false, r.move === 'ok' && r.zoom.action === 'keep');
+    startGuide(r);
   }
 
-  function drawZoom(z, dx, dy) {
-    if (z.action !== 'in') { zf.hidden = true; return; }
-    const cl = (v, w) => Math.min(1 - w, Math.max(0, v));
-    zf.style.left = `${cl(z.x + dx, z.w) * 100}%`; zf.style.top = `${cl(z.y + dy, z.h) * 100}%`;
-    zf.style.width = `${z.w * 100}%`; zf.style.height = `${z.h * 100}%`;
-    $('zoom-tag').textContent = `${z.factor}× 여기까지 확대`;
+  // 화면 안 "안전 영역" (뷰파인더 가장자리 · 아래 조언 띠를 피해서) → #frame 좌표 0~1
+  function safeBounds(pad = 8) {
+    const fr = $('frame').getBoundingClientRect(), v = vf.getBoundingClientRect();
+    let bottom = v.bottom - pad;
+    if (!advice.hidden) bottom = Math.min(bottom, advice.getBoundingClientRect().top - pad);
+    const dz = getZoom().dz || 1, un = t => 0.5 + (t - 0.5) / dz;     // 디지털 확대 중이면 그만큼 안쪽
+    return {
+      x0: un((v.left + pad - fr.left) / fr.width), x1: un((v.right - pad - fr.left) / fr.width),
+      y0: un((v.top + pad - fr.top) / fr.height), y1: un((bottom - fr.top) / fr.height),
+    };
+  }
+  // 찍히는 사진의 가장자리 (디지털 확대면 가운데를 잘라 저장)
+  function photoBounds() { const h = 0.5 / (getZoom().dz || 1); return { x0: 0.5 - h, x1: 0.5 + h, y0: 0.5 - h, y1: 0.5 + h }; }
+
+  // 추적 · 줌 틀을 초당 15번 갱신 (폰 안에서만 계산)
+  function startGuide(r) {
+    let lastT = 0;
+    const tick = t => {
+      g.raf = requestAnimationFrame(tick);
+      if (t - lastT < 66) return;
+      lastT = t;
+      if (g.aimOn) {
+        let pos = g.usePose && pose.lm ? pose.find(video) : null;
+        drawCuts(pos ? pose.cuts(photoBounds()) : []);
+        if (!pos) pos = tracker.find(video);
+        updateAim(r, pos);
+      }
+      drawZoom(r.zoom, g.dx, g.dy);
+    };
+    g.raf = requestAnimationFrame(tick);
+  }
+  function stopGuide() { cancelAnimationFrame(g.raf); g.raf = 0; stopAim(); }
+
+  // 관절 잘림 위험 (목 · 손목 · 무릎이 사진 가장자리에 걸리면) — 얇은 경고 점선
+  function drawCuts(list) {
+    cutsG.innerHTML = list.map(c => {
+      const [x1, y1, x2, y2] = c.dir === 'h' ? [c.from, c.at, c.to, c.at] : [c.at, c.from, c.at, c.to];
+      return `<line class="cut" x1="${x1 * 100}" y1="${y1 * 100}" x2="${x2 * 100}" y2="${y2 * 100}" />`;
+    }).join('');
+    const lab = $('cut-label');
+    if (!list.length) { lab.hidden = true; return; }
+    const names = [...new Set(list.map(c => c.label))].join('·');
+    const c = list[0];
+    lab.textContent = `${names} 잘림 주의`;
+    const sb = safeBounds(), cl = (v, lo, hi) => Math.min(hi, Math.max(lo, v));   // 조언 띠·화면 끝에 안 가리게
+    lab.style.left = `${cl(c.dir === 'h' ? (c.from + c.to) / 2 : c.at, sb.x0 + 0.13, sb.x1 - 0.13) * 100}%`;
+    lab.style.top = `${cl(c.dir === 'h' ? c.at : (c.from + c.to) / 2, sb.y0 + 0.06, sb.y1 - 0.01) * 100}%`;
+    lab.hidden = false;
+  }
+
+  // 노란 확대 틀: 바깥은 어둡게, 네 변 이어진 테두리, 조언 띠에 안 가리게, 목표 배율 ±0.1× 안이면 자동으로 숨김
+  const zoomTarget = z => Math.round(g.zoomBase * z.factor * 10) / 10;
+  function drawZoom(z, dx = 0, dy = 0) {
+    if (!z || z.action !== 'in') { zf.hidden = true; return; }
+    const zi = getZoom(), target = zoomTarget(z);
+    if (zi.cur >= target - 0.1) { zf.hidden = true; return; }
+    // 카메라 줌을 올리는 중이면 틀도 그만큼 가운데 기준으로 커져요 (디지털 확대는 화면째 커지니 그대로)
+    const s = zi.supported ? zi.cur / g.zoomBase : 1;
+    let w = z.w * s, h = z.h * s, x = 0.5 + (z.x + dx - 0.5) * s, y = 0.5 + (z.y + dy - 0.5) * s;
+    const b = safeBounds();
+    w = Math.min(w, b.x1 - b.x0); h = Math.min(h, b.y1 - b.y0);
+    x = Math.min(b.x1 - w, Math.max(b.x0, x)); y = Math.min(b.y1 - h, Math.max(b.y0, y));
+    zf.style.left = `${x * 100}%`; zf.style.top = `${y * 100}%`;
+    zf.style.width = `${w * 100}%`; zf.style.height = `${h * 100}%`;
+    const text = zi.supported ? `탭해서 ${target}× 맞추기` : '두 손가락으로 틀까지 확대';
+    if ($('zoom-tag').textContent !== text) $('zoom-tag').textContent = text;
     zf.hidden = false;
   }
   $('zoom-tag').addEventListener('click', () => {
     const z = g.last?.zoom; if (!z || z.action !== 'in') return;
-    if (zoomTo(z.factor)) { zf.hidden = true; }
-    else toast('이 카메라는 확대가 안 돼요. 몸이 다가가서 이 틀에 맞춰 주세요', 3000);
+    if (!zoomTo(zoomTarget(z))) toast('두 손가락으로 벌려서 노란 틀만큼 확대해 주세요', 3000);
   });
 
   // ----- 피사체 배치: 흰 점(지금) → 민트 원(목표), 폰 안에서 초당 15번 추적 -----
@@ -219,18 +293,25 @@ export function setupAI({ video, toast, onPattern, zoomTo, suggestWide, setExpos
     const ring = $('aim-ring');
     ring.style.left = `${r.target.x * 100}%`; ring.style.top = `${r.target.y * 100}%`;
     $('aim-label').textContent = r.subject.label || '주인공';
-    aim.hidden = false; aim.classList.remove('ok');
-    g.lostSince = 0; g.pos = null;
-    let lastT = 0;
-    const tick = t => {
-      g.aimRaf = requestAnimationFrame(tick);
-      if (t - lastT < 66) return;
-      lastT = t;
-      updateAim(r, tracker.find(video));
-    };
-    g.aimRaf = requestAnimationFrame(tick);
+    aim.hidden = false; aim.classList.remove('ok', 'perfect');
+    g.lostSince = 0; g.pos = null; g.perfect = false;
   }
-  function stopAim() { cancelAnimationFrame(g.aimRaf); g.aimRaf = 0; g.pos = null; g.perfect = false; aim.hidden = true; aim.classList.remove('ok', 'perfect'); }
+  function stopAim() {
+    g.aimOn = false; g.pos = null; g.dist = null; g.perfect = false;
+    aim.hidden = true; aim.classList.remove('ok', 'perfect'); nudge.hidden = true; drawCuts([]);
+  }
+  // 화면 가운데 큰 화살표 + 짧은 말
+  function showNudge(dir, word) {
+    if (!dir) { nudge.hidden = true; return; }
+    $('nudge-glyph').textContent = PHONE[dir][0];
+    $('nudge-word').textContent = word;
+    nudge.hidden = false;
+  }
+  // 완벽해지는 순간 화면 테두리 초록 번쩍 (한 번)
+  function goFlash() {
+    const el = $('goflash');
+    el.classList.remove('on'); void el.offsetWidth; el.classList.add('on');
+  }
 
   function updateAim(r, pos) {
     const dot = $('aim-dot'), line = $('aim-line');
@@ -238,37 +319,43 @@ export function setupAI({ video, toast, onPattern, zoomTo, suggestWide, setExpos
     if (!pos) {
       g.lostSince ||= Date.now();
       if (Date.now() - g.lostSince > 800) {
-        dot.hidden = true; line.style.display = 'none';
+        dot.hidden = true; line.style.display = 'none'; $('aim-line-bg').style.display = 'none'; showNudge(null);
+        g.perfect = false; g.dist = null; aim.classList.remove('ok', 'perfect');
         setAdvice('…', `${obj(r.subject.label)} 놓쳤어요`, 'AI 구도를 다시 눌러 주세요');
       }
       return;
     }
     g.lostSince = 0;
-    dot.hidden = false; line.style.display = '';
+    dot.hidden = false;
     dot.style.left = `${pos.x * 100}%`; dot.style.top = `${pos.y * 100}%`;
-    line.setAttribute('x1', pos.x * 100); line.setAttribute('y1', pos.y * 100);
-    line.setAttribute('x2', r.target.x * 100); line.setAttribute('y2', r.target.y * 100);
-    drawZoom(r.zoom, pos.x - r.subject.x, pos.y - r.subject.y);   // 줌 영역도 주인공과 함께 움직임
+    for (const l of [line, $('aim-line-bg')]) {
+      l.style.display = '';
+      l.setAttribute('x1', pos.x * 100); l.setAttribute('y1', pos.y * 100);
+      l.setAttribute('x2', r.target.x * 100); l.setAttribute('y2', r.target.y * 100);
+    }
+    g.dx = pos.x - r.subject.x; g.dy = pos.y - r.subject.y;   // 줌 영역도 주인공과 함께 움직임
     const k = aim.clientHeight / Math.max(1, aim.clientWidth);
     const dx = r.target.x - pos.x, dy = (r.target.y - pos.y) * k, dist = Math.hypot(dx, dy);
+    g.dist = dist;
     const roll = getPose()?.roll;
-    const j = judgeAlign(dist, roll, AIM_OK);
+    const j = judgeAlign(dist, roll, AIM_OK);          // 수평계가 꺼져 있으면 배치만으로 완벽
     aim.classList.toggle('ok', j.placed && !j.perfect);
     aim.classList.toggle('perfect', j.perfect);
-    if (j.perfect && !g.perfect) haptic(25);           // 완벽해지는 순간 한 번만
+    if (j.perfect && !g.perfect) { haptic(25); goFlash(); }   // 완벽해지는 순간 한 번만
     g.perfect = j.perfect;
     if (j.placed) {
       // 배치 완료 → 수평 → (남은 몸 움직임·줌 조언은 아래 줄로) → 셔터
       const extra = r.move !== 'ok' && !['left', 'right', 'up', 'down'].includes(r.move) ? `더 좋게: ${r.headline}`
         : r.zoom.action === 'in' ? `더 좋게: ${r.zoom.factor}배 확대` : r.tip;
-      if (j.perfect) setAdvice('✓', '완벽해요! 지금 셔터!', extra, false, false, true);
-      else if (j.levelKnown) setAdvice(roll > 0 ? '↺' : '↻', `수평만 맞추면 돼요 (${Math.abs(roll).toFixed(1)}°)`, '가운데 수평선이 초록이 될 때까지 살짝 돌려요');
-      else setAdvice('✓', '지금 찍으세요', extra, false, false, true);
+      showNudge(null);
+      if (j.perfect) setAdvice('✓', '지금 찍으세요!', extra, false, false, true);
+      else setAdvice(roll > 0 ? '↺' : '↻', `수평만 맞추면 돼요 (${Math.abs(roll).toFixed(1)}°)`, '가운데 수평선이 초록이 될 때까지 살짝 돌려요');
       return;
     }
     // 주인공이 화면에서 오른쪽으로 가야 하면 → 폰은 왼쪽으로
     const dir = Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 'left' : 'right') : (dy > 0 ? 'up' : 'down');
     const amount = dist > 0.25 ? '많이' : dist > 0.13 ? '조금 더' : '살짝만';
+    showNudge(dir, `${dist > 0.25 ? '많이' : dist > 0.13 ? '조금' : '살짝'} ${NUDGE[dir]}`);
     setAdvice(PHONE[dir][0], `${PHONE[dir][1]} ${amount}`, `${obj(r.subject.label)} 민트 원에 넣어 주세요`);
   }
 
@@ -294,13 +381,13 @@ export function setupAI({ video, toast, onPattern, zoomTo, suggestWide, setExpos
   $('ai-again').addEventListener('click', () => { $('ai-sheet').hidden = true; analyze(); });
   $('ai-clear').addEventListener('click', () => { $('ai-sheet').hidden = true; clearGuides(); });
   function clearGuides() {
-    g.ctrl?.abort(); stopAim(); zf.hidden = true; expo.hidden = true; advice.hidden = true; suggestWide(false);
+    g.ctrl?.abort(); stopGuide(); g.last = null; zf.hidden = true; expo.hidden = true; advice.hidden = true; suggestWide(false);
   }
 
   expo.addEventListener('click', () => {
     const r = g.last; if (!r) return;
     if (setExposure(r.exposure.ev)) { expo.classList.add('applied'); toast(`노출 ${$('expo-val').textContent} 적용했어요`); }
-    else toast(`${r.exposure.say} 찍은 뒤 미리보기에서 "AI 보정"을 누르면 맞춰드려요`, 3500);
+    else toast(`${r.exposure.say} 찍은 뒤 미리보기에서 "AI 추천" 색감을 누르면 맞춰드려요`, 3500);
   });
 
   function renderDetail(r) {
@@ -328,11 +415,29 @@ export function setupAI({ video, toast, onPattern, zoomTo, suggestWide, setExpos
         <div><dt>조언</dt><dd><b>${esc(r.headline)}</b> ${esc(r.tip)}</dd></div>
         <div><dt>보정</dt><dd><b>${esc(r.edit.style)}</b>
           <div class="recipe">${EDIT_KEYS.map(([k, n]) => `<span><small>${n}</small><b>${r.edit[k] > 0 ? '+' : ''}${r.edit[k]}</b></span>`).join('')}</div>
-          <small class="note">찍은 사진 미리보기에서 "AI 보정"을 누르면 이 값으로 바로 보정돼요. 사진 앱 편집에서 같은 이름으로 맞춰도 돼요.</small></dd></div>
+          <small class="note">찍은 사진 미리보기에서 "AI 추천" 색감을 누르면 이 값으로 바로 보정돼요. 사진 앱 편집에서 같은 이름으로 맞춰도 돼요.</small></dd></div>
       </dl>`;
   }
 
-  return { lastEdit: () => g.last?.edit || null };
+  /**
+   * 촬영 순간 성장 기록 — 목표 구도 일치율(흰 점 ↔ 민트 원 거리 + 수평) 과
+   * AI 세부 점수에서 배치·수평만 지금 실측으로 바꾼 점수. AI 구도를 안 눌렀으면 null.
+   */
+  function captureStats() {
+    const r = g.last; if (!r?.breakdown) return null;
+    const roll = getPose()?.roll, lvKnown = roll != null && Number.isFinite(roll);
+    const lv = lvKnown ? Math.max(0, Math.min(20, Math.round(20 - Math.abs(roll) * 3))) : r.breakdown.level.s;
+    let place = r.breakdown.placement.s, match = null;
+    if (g.aimOn && g.pos && g.dist != null) {
+      const pl = 1 - Math.min(1, g.dist / 0.35);
+      place = Math.round(20 * pl);
+      match = Math.round(100 * (lvKnown ? pl * 0.85 + lv / 20 * 0.15 : pl));
+    }
+    const score = Math.max(0, Math.min(100, r.score - r.breakdown.placement.s - r.breakdown.level.s + place + lv));
+    return { match, score };
+  }
+
+  return { lastEdit: () => g.last?.edit || null, captureStats };
 }
 
 /** 설정 시트 (앱 비밀번호 · 서버 주소 · 크레딧) */

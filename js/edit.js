@@ -1,31 +1,307 @@
-// AI 보정 — AI 가 준 보정값(-100~100)을 사진에 적용 (아이폰 사진 앱 편집과 비슷한 느낌으로, 폰 안에서 계산)
-export async function applyEdit(blob, e) {
-  const bmp = await createImageBitmap(blob);
-  const c = document.createElement('canvas');
-  c.width = bmp.width; c.height = bmp.height;
-  const ctx = c.getContext('2d');
-  ctx.drawImage(bmp, 0, 0); bmp.close?.();
-  const img = ctx.getImageData(0, 0, c.width, c.height), d = img.data;
+// 필름 색감 보정 — WebGL 셰이더로 폰 안에서 계산 (원본은 IndexedDB 에 따로 보관해서 언제든 되돌리기)
+// 프리셋 값 출처: peva3/EmulsionPresets (MIT) 의 Lightroom 값 → 이 엔진 단위로 그대로 사용
+import { putPhoto } from './store.js';
 
-  // 밝기 곡선은 256칸 표로 미리 계산 (노출 · 하이라이트 · 그림자 · 대비)
-  const ex = Math.pow(2, e.exposure / 100);            // ±1 스톱
-  const hi = e.highlights / 100 * 0.35, sh = e.shadows / 100 * 0.35, ct = 1 + e.contrast / 100 * 0.5;
-  const lut = new Float32Array(256);
-  for (let i = 0; i < 256; i++) {
-    let v = i / 255 * ex;
-    v = Math.min(1, v);
-    v += sh * Math.pow(1 - v, 3) * v * 4;               // 어두운 부분만 올리고/내리기
-    v += hi * Math.pow(v, 3) * (1 - v) * 4;             // 밝은 부분만 올리고/내리기
-    v = (v - 0.5) * ct + 0.5;
-    lut[i] = Math.min(1, Math.max(0, v)) * 255;
+export const PRESETS = [
+  { id: 'portra400', label: '따뜻한 인물 · Portra 400', exposure: 0.50, contrast: -7.5, highlights: -55, shadows: 32, whites: -2, blacks: 12, hsl: { hO: -3, hY: -8, hG: -15, hB: -5, sO: -5, sG: -22.5, sB: -15, lO: 15, lB: -10 }, grade: { shadowH: 210, shadowS: 8, highH: 45, highS: 12 }, grain: 28 },
+  { id: 'gold200', label: '황금빛 일상 · Gold 200', exposure: 0.15, contrast: -5, highlights: -50, shadows: 27.5, whites: -20, blacks: 20, hsl: { hR: 7.5, hO: -2.5, hY: -12.5, hG: -22.5, hB: -10, sR: 10, sO: 15, sY: 20, sG: -15, sB: -15, lO: 15, lB: -10 }, grade: { shadowH: 207.5, shadowS: 17.5, highH: 50, highS: 15 }, grain: 35 },
+  { id: 'ektar100', label: '선명한 여행 · Ektar 100', exposure: 0.15, contrast: 32, highlights: -30, shadows: 22, whites: 8, blacks: -19, saturation: 5, hsl: { hR: 10, hO: -2.5, hG: -17.5, sR: 21, sO: 17.5, sY: 16, sG: 25, sB: 17.5, lO: -5, lB: -15 }, grade: { shadowH: 210, shadowS: 9, highH: 45, highS: 5 }, grain: 5 },
+  { id: 'classic_chrome', label: '차분한 스냅 · Classic Chrome', exposure: 0, contrast: 22, highlights: -50, shadows: -22, blacks: -22, vibrance: -2.5, saturation: -7.5, hsl: { hO: 2.5, hG: -20, hB: -7.5, sR: -22.5, sO: -15, sG: -30, sB: -26, lO: -10, lB: -17.5 }, grade: { shadowH: 212, shadowS: 8, highH: 50, highS: 4.5 }, grain: 22.5 },
+  { id: 'classic_neg', label: '빈티지 감성 · Classic Neg', exposure: 0.15, contrast: 24, highlights: -38, shadows: 15, blacks: -5, saturation: 5, hsl: { hR: 24, hG: -19, hB: -19, sR: -29, sO: -14, sY: -34, sG: -19, sB: -14, lO: 5 }, grade: { shadowH: 160, shadowS: 19, highH: 330, highS: 9.5 }, grain: 39 },
+  { id: 'pro400h', label: '청량 파스텔 · Pro 400H', exposure: 0.48, contrast: -19, highlights: -50, shadows: 33, whites: -5, blacks: -15, hsl: { hG: -20, hB: -5, sO: -15, sG: -24, sB: -18, lO: 10 }, grade: { shadowH: 190, shadowS: 8, highH: 45, highS: 5 }, grain: 21 },
+];
+// 세부 조정 6개 (-100~100) — AI 보정 레시피와 같은 이름
+export const ADJ_KEYS = [['exposure', '노출'], ['highlights', '하이라이트'], ['shadows', '그림자'], ['contrast', '대비'], ['saturation', '채도'], ['warmth', '따뜻함']];
+const ZERO_ADJ = Object.fromEntries(ADJ_KEYS.map(([k]) => [k, 0]));
+const BANDS = ['R', 'O', 'Y', 'G', 'A', 'B', 'P', 'M'];
+const BAND_HUE = [0, 30, 60, 120, 180, 220, 275, 320, 360];
+const DEFAULT_STRENGTH = 80;
+
+const clamp = (v, a = -100, b = 100) => Math.min(b, Math.max(a, v));
+const aiBase = e => e ? { exposure: e.exposure / 100, contrast: e.contrast, highlights: e.highlights, shadows: e.shadows, saturation: e.saturation, temp: e.warmth } : {};
+
+/** look { preset: 'clean'|'ai'|프리셋id, strength 0~100, adj{6} } → 셰이더 값 */
+export function buildParams(look, aiEdit) {
+  const base = look.preset === 'ai' ? aiBase(aiEdit) : PRESETS.find(p => p.id === look.preset) || {};
+  const k = look.strength / 100, a = { ...ZERO_ADJ, ...look.adj };
+  const b = key => (base[key] || 0) * k, hsl = base.hsl || {}, gr = base.grade || {};
+  const band = ch => { const v = BANDS.map(n => (hsl[ch + n] || 0) * k); return [...v, v[0]]; };
+  return {
+    ev: b('exposure') + a.exposure / 100,
+    contrast: clamp(b('contrast') + a.contrast), highlights: clamp(b('highlights') + a.highlights), shadows: clamp(b('shadows') + a.shadows),
+    whites: b('whites'), blacks: b('blacks'), saturation: clamp(b('saturation') + a.saturation), vibrance: b('vibrance'),
+    temp: clamp(b('temp') + a.warmth),
+    hue: band('h'), sat: band('s'), lum: band('l'),
+    shadowH: gr.shadowH || 0, shadowS: (gr.shadowS || 0) * k, highH: gr.highH || 0, highS: (gr.highS || 0) * k,
+    grain: (base.grain || 0) * k,
+  };
+}
+export const isIdentity = look => !look || ((look.preset === 'clean' || look.strength === 0) && ADJ_KEYS.every(([key]) => !(look.adj?.[key])));
+
+// ---------------- WebGL 엔진 ----------------
+const VS = `attribute vec2 p; varying vec2 v; void main(){ v = p * .5 + .5; gl_Position = vec4(p, 0., 1.); }`;
+const FS = `precision highp float;
+varying vec2 v;
+uniform sampler2D img;
+uniform vec2 res;
+uniform float ev, ct, hi, sh, wh, bl, sat, vib, temp, grain, seed;
+uniform float C[9], H[9], S[9], L[9];
+uniform vec3 shT, hiT; uniform float shA, hiA;
+const vec3 LW = vec3(.2126, .7152, .0722);
+vec3 rgb2hsv(vec3 c){ vec4 K = vec4(0., -1./3., 2./3., -1.); vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
+  vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r)); float d = q.x - min(q.w, q.y); float e = 1e-10;
+  return vec3(abs(q.z + (q.w - q.y) / (6. * d + e)), d / (q.x + e), q.x); }
+vec3 hsv2rgb(vec3 c){ vec3 p = abs(fract(c.xxx + vec3(1., 2./3., 1./3.)) * 6. - 3.); return c.z * mix(vec3(1.), clamp(p - 1., 0., 1.), c.y); }
+float tone(float x){
+  x = clamp(x, 0., 1.);
+  x += sh * pow(1. - x, 3.) * x * 1.6;              // 그림자
+  x += hi * pow(x, 3.) * (1. - x) * 1.6;            // 하이라이트
+  x += wh * smoothstep(.55, 1., x) * .12;           // 흰색 계열
+  x += bl * (1. - smoothstep(0., .45, x)) * .10;    // 검정 계열
+  x = (x - .5) * (1. + ct * .6) + .5;               // 대비
+  return clamp(x, 0., 1.);
+}
+float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233)) + seed) * 43758.5453); }
+void main(){
+  vec3 c = texture2D(img, v).rgb;
+  c = pow(pow(c, vec3(2.2)) * exp2(ev), vec3(1. / 2.2));            // 노출 (스톱)
+  c += vec3(.07, .018, -.07) * temp;                                  // 따뜻함
+  c = vec3(tone(c.r), tone(c.g), tone(c.b));
+  vec3 h = rgb2hsv(clamp(c, 0., 1.));
+  float deg = h.x * 360., hs = 0., ss = 0., ls = 0.;
+  for (int i = 0; i < 8; i++) {                                      // 색상별 HSL (이웃 색과 부드럽게 섞기)
+    if (deg >= C[i] && deg < C[i + 1]) { float t = (deg - C[i]) / (C[i + 1] - C[i]);
+      hs = mix(H[i], H[i + 1], t); ss = mix(S[i], S[i + 1], t); ls = mix(L[i], L[i + 1], t); }
   }
-  const sat = 1 + e.saturation / 100, w = e.warmth / 100 * 18;
+  h.x = fract((deg + hs * .3) / 360. + 1.);
+  h.y *= max(0., 1. + ss / 100.);
+  h.z *= 1. + ls / 100. * .35 * h.y;
+  h.y *= max(0., 1. + sat / 100.);
+  h.y *= 1. + vib / 100. * (1. - h.y) * 1.2;
+  c = hsv2rgb(vec3(h.x, clamp(h.y, 0., 1.), h.z));
+  float y = dot(c, LW);
+  c += (shT - dot(shT, LW)) * shA * .6 * pow(1. - y, 2.);             // 스플릿 톤: 그림자
+  c += (hiT - dot(hiT, LW)) * hiA * .6 * pow(y, 2.);                  // 스플릿 톤: 하이라이트
+  float gs = max(1., max(res.x, res.y) / 1600.);
+  c += (hash(floor(gl_FragCoord.xy / gs)) - .5) * grain * .1 * (1. - abs(y - .5) * 1.4);   // 필름 입자
+  gl_FragColor = vec4(clamp(c, 0., 1.), 1.);
+}`;
+const hueRGB = deg => { const f = n => { const k = (n + deg / 60) % 6; return 1 - Math.max(0, Math.min(k, 4 - k, 1)); }; return [f(5), f(3), f(1)]; };
+
+export class FilmEngine {
+  constructor(canvas = document.createElement('canvas')) {
+    this.canvas = canvas;
+    const gl = this.gl = canvas.getContext('webgl', { preserveDrawingBuffer: true, premultipliedAlpha: false, antialias: false });
+    if (!gl) return;
+    const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+    const pr = this.pr = gl.createProgram();
+    gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(pr);
+    if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr));
+    gl.useProgram(pr);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(pr, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    for (const [k, val] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, val);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    this.u = n => gl.getUniformLocation(pr, n);
+    gl.uniform1fv(this.u('C'), BAND_HUE);
+    this.max = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+  }
+  get ok() { return Boolean(this.gl && this.pr); }
+  /** src(이미지·캔버스) 를 w×h 로 올리기 */
+  setSource(src, w, h) {
+    const gl = this.gl;
+    this.canvas.width = w; this.canvas.height = h;
+    gl.viewport(0, 0, w, h);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, src);
+  }
+  render(P) {
+    const { gl, u } = this;
+    gl.uniform2f(u('res'), this.canvas.width, this.canvas.height);
+    for (const [n, val] of [['ev', P.ev], ['ct', P.contrast / 100], ['hi', P.highlights / 100], ['sh', P.shadows / 100], ['wh', P.whites / 100], ['bl', P.blacks / 100],
+      ['sat', P.saturation], ['vib', P.vibrance], ['temp', P.temp / 100], ['grain', P.grain / 100], ['seed', 3.17], ['shA', P.shadowS / 100], ['hiA', P.highS / 100]]) gl.uniform1f(u(n), val);
+    gl.uniform1fv(u('H'), P.hue); gl.uniform1fv(u('S'), P.sat); gl.uniform1fv(u('L'), P.lum);
+    gl.uniform3fv(u('shT'), hueRGB(P.shadowH)); gl.uniform3fv(u('hiT'), hueRGB(P.highH));
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+}
+
+// WebGL 이 없을 때: 캔버스로 노출·톤·채도·따뜻함만 (가벼운 대체 경로)
+function renderCPU(src, w, h, P, out) {
+  out.width = w; out.height = h;
+  const ctx = out.getContext('2d'); ctx.drawImage(src, 0, 0, w, h);
+  const img = ctx.getImageData(0, 0, w, h), d = img.data, lut = new Float32Array(256);
+  const ex = 2 ** P.ev, s = P.shadows / 100, hi = P.highlights / 100, ct = 1 + P.contrast / 100 * 0.6;
+  for (let i = 0; i < 256; i++) {
+    let x = Math.min(1, (i / 255) ** 2.2 * ex) ** (1 / 2.2);
+    x += s * (1 - x) ** 3 * x * 1.6; x += hi * x ** 3 * (1 - x) * 1.6; x = (x - 0.5) * ct + 0.5;
+    lut[i] = Math.min(1, Math.max(0, x)) * 255;
+  }
+  const sat = 1 + P.saturation / 100, t = P.temp / 100 * 18;
   for (let i = 0; i < d.length; i += 4) {
     let r = lut[d[i]], g = lut[d[i + 1]], b = lut[d[i + 2]];
     const y = r * 0.299 + g * 0.587 + b * 0.114;
-    r = y + (r - y) * sat + w; g = y + (g - y) * sat + w * 0.25; b = y + (b - y) * sat - w;
-    d[i] = r; d[i + 1] = g; d[i + 2] = b;                // Uint8ClampedArray 가 0~255 로 잘라줘요
+    d[i] = y + (r - y) * sat + t; d[i + 1] = y + (g - y) * sat + t * 0.25; d[i + 2] = y + (b - y) * sat - t;
   }
   ctx.putImageData(img, 0, 0);
-  return new Promise(res => c.toBlob(res, 'image/jpeg', 0.92));
+}
+
+let exportEngine;
+/** 원본 사진 전체 해상도로 보정 → JPEG */
+export async function renderBlob(blob, look, aiEdit) {
+  const bmp = await createImageBitmap(blob);
+  try {
+    const P = buildParams(look, aiEdit);
+    exportEngine ??= new FilmEngine();
+    let w = bmp.width, h = bmp.height;
+    if (exportEngine.ok) {
+      const k = Math.min(1, exportEngine.max / Math.max(w, h));
+      w = Math.round(w * k); h = Math.round(h * k);
+      exportEngine.setSource(k < 1 ? scaled(bmp, w, h) : bmp, w, h);
+      if (exportEngine.gl.drawingBufferWidth === w) {
+        exportEngine.render(P);
+        return await new Promise(r => exportEngine.canvas.toBlob(r, 'image/jpeg', 0.92));
+      }
+    }
+    const c = document.createElement('canvas');
+    renderCPU(bmp, bmp.width, bmp.height, P, c);
+    return await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92));
+  } finally { bmp.close?.(); }
+}
+function scaled(src, w, h) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const ctx = c.getContext('2d'); ctx.imageSmoothingQuality = 'high'; ctx.drawImage(src, 0, 0, w, h);
+  return c;
+}
+
+// ---------------- 미리보기 편집기 (원탭 프리셋 · 강도 · 원본↔보정 비교 · 세부 조정) ----------------
+const $ = id => document.getElementById(id);
+const PREVIEW_SIDE = 1600;
+
+export function setupLookEditor({ onCommit, toast }) {
+  const cmp = $('cmp'), img = $('preview-img'), cv = $('edit-canvas'), handle = $('cmp-handle');
+  const strength = $('strength'), fine = $('fine-sliders');
+  let engine = null;
+  try { engine = new FilmEngine(cv); if (!engine.ok) engine = null; } catch (e) { console.warn(e); engine = null; }
+  const st = { photo: null, orig: null, look: null, src: null, url: null, raf: 0, timer: 0, chain: Promise.resolve(), busy: 0, ver: 0, x: 50 };
+
+  fine.innerHTML = ADJ_KEYS.map(([k, n]) => `
+    <label class="fine-row"><span>${n}</span><input type="range" min="-100" max="100" step="1" value="0" data-k="${k}" /><b data-v="${k}">0</b></label>`).join('');
+
+  function renderChips() {
+    const cur = st.look?.preset || 'clean';
+    const items = [['clean', '깨끗한 원본', '원본'], ...(st.photo.edit ? [['ai', 'AI 추천', st.photo.edit.style || '맞춤']] : []),
+      ...PRESETS.map(p => { const [a, b] = p.label.split(' · '); return [p.id, a, b]; })];
+    $('looks').innerHTML = items.map(([id, a, b]) =>
+      `<button data-id="${id}" class="${id === cur ? 'on' : ''}" aria-pressed="${id === cur}"><b>${a}</b><small>${b}</small></button>`).join('');
+  }
+  function syncControls() {
+    const l = st.look || { preset: 'clean', strength: DEFAULT_STRENGTH, adj: ZERO_ADJ };
+    strength.value = l.strength; $('strength-val').textContent = `${l.strength}%`;
+    $('strength-row').classList.toggle('off', l.preset === 'clean');
+    fine.querySelectorAll('input').forEach(i => { i.value = l.adj?.[i.dataset.k] || 0; fine.querySelector(`[data-v="${i.dataset.k}"]`).textContent = i.value; });
+  }
+
+  async function open(photo) {
+    st.photo = photo; st.ver++;
+    st.orig = photo.original || photo.blob;
+    // v16 이전에 "AI 보정" 한 사진은 AI 추천 100% 로 취급
+    st.look = photo.look || (photo.original ? { preset: 'ai', strength: 100, adj: { ...ZERO_ADJ } } : null);
+    if (st.url) URL.revokeObjectURL(st.url);
+    st.url = URL.createObjectURL(st.orig);
+    img.src = st.url;
+    cv.hidden = true; handle.hidden = true; st.src = null;
+    renderChips(); syncControls();
+    const ver = st.ver;
+    const bmp = await createImageBitmap(st.orig);
+    if (ver !== st.ver) { bmp.close?.(); return; }
+    cmp.style.setProperty('--iar', (bmp.width / bmp.height).toFixed(4));
+    const k = Math.min(1, PREVIEW_SIDE / Math.max(bmp.width, bmp.height));
+    st.src = { c: scaled(bmp, Math.round(bmp.width * k), Math.round(bmp.height * k)) };
+    bmp.close?.();
+    if (engine) engine.setSource(st.src.c, st.src.c.width, st.src.c.height);
+    draw();
+  }
+
+  function draw() {
+    cancelAnimationFrame(st.raf);
+    st.raf = requestAnimationFrame(() => {
+      const on = !isIdentity(st.look);
+      cv.hidden = !on; handle.hidden = !on;
+      if (!on || !st.src) return;
+      const P = buildParams(st.look, st.photo.edit);
+      if (engine) engine.render(P); else renderCPU(st.src.c, st.src.c.width, st.src.c.height, P, cv);
+      setX(st.x);
+    });
+  }
+  function setX(x) {
+    st.x = Math.min(100, Math.max(0, x));
+    cv.style.clipPath = `inset(0 0 0 ${st.x}%)`;
+    handle.style.left = `${st.x}%`;
+  }
+
+  // 바뀔 때마다 미리보기는 즉시, 전체 해상도 저장은 손을 뗀 뒤 잠깐 있다가
+  function changed() {
+    draw();
+    clearTimeout(st.timer);
+    st.timer = setTimeout(commit, 700);
+  }
+  function commit() {
+    clearTimeout(st.timer); st.timer = 0;
+    const photo = st.photo, look = st.look && { ...st.look, adj: { ...st.look.adj } }, orig = st.orig;
+    st.busy++;
+    st.chain = st.chain.then(async () => {
+      if (isIdentity(look)) { photo.blob = orig; photo.original = null; photo.look = null; }
+      else { photo.blob = await renderBlob(orig, look, photo.edit); photo.original = orig; photo.look = look; }
+      await putPhoto(photo);
+      onCommit(photo);
+    }).catch(e => { console.error(e); toast('보정을 저장하지 못했어요'); }).finally(() => { st.busy--; });
+    return st.chain;
+  }
+
+  $('looks').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b || !st.photo) return;
+    const prev = st.look;
+    st.look = { preset: b.dataset.id, strength: b.dataset.id === 'clean' ? DEFAULT_STRENGTH : (prev && prev.preset !== 'clean' ? prev.strength : DEFAULT_STRENGTH), adj: { ...ZERO_ADJ, ...prev?.adj } };
+    if (b.dataset.id === 'clean') st.look.adj = { ...ZERO_ADJ };
+    if (isIdentity(prev)) st.x = 50;
+    renderChips(); syncControls(); changed();
+  });
+  strength.addEventListener('input', () => {
+    if (!st.look || st.look.preset === 'clean') return;
+    st.look.strength = Number(strength.value); $('strength-val').textContent = `${strength.value}%`;
+    changed();
+  });
+  fine.addEventListener('input', e => {
+    const i = e.target.closest('input'); if (!i || !st.photo) return;
+    st.look ||= { preset: 'clean', strength: DEFAULT_STRENGTH, adj: { ...ZERO_ADJ } };
+    st.look.adj = { ...ZERO_ADJ, ...st.look.adj, [i.dataset.k]: Number(i.value) };
+    fine.querySelector(`[data-v="${i.dataset.k}"]`).textContent = i.value;
+    changed();
+  });
+  fine.addEventListener('dblclick', e => { const i = e.target.closest('input'); if (i) { i.value = 0; i.dispatchEvent(new Event('input', { bubbles: true })); } });
+
+  // 원본 ↔ 보정 비교: 사진 위를 좌우로 끌기 (세로로 끌면 시트 스크롤)
+  let drag = null;
+  cmp.addEventListener('pointerdown', e => { if (handle.hidden) return; drag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, on: false }; });
+  cmp.addEventListener('pointermove', e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    if (!drag.on) {
+      if (Math.abs(e.clientY - drag.y0) > 10 && Math.abs(e.clientY - drag.y0) > Math.abs(e.clientX - drag.x0)) { drag = null; return; }
+      if (Math.abs(e.clientX - drag.x0) < 6) return;
+      drag.on = true; cmp.setPointerCapture?.(e.pointerId);
+    }
+    const r = cmp.getBoundingClientRect();
+    setX((e.clientX - r.left) / r.width * 100);
+  });
+  const end = () => { drag = null; };
+  cmp.addEventListener('pointerup', end); cmp.addEventListener('pointercancel', end);
+
+  return {
+    open,
+    pending: () => Boolean(st.timer) || st.busy > 0,
+    /** 저장/공유 전에: 아직 안 끝난 전체 해상도 보정이 있으면 기다리기 */
+    flush: () => (st.timer ? commit() : st.chain),
+  };
 }

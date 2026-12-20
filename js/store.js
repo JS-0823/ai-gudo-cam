@@ -1,5 +1,5 @@
 // 포트폴리오 저장소 (IndexedDB, 이 폰의 Safari 안에만 저장)
-// { id, blob, time, review: null | { score, pattern, summary, good[], improve[] } }
+// { id, blob, time, review, guide, edit, original?, look?, match?, score? }  (original = 보정 전 원본, look = 필름 색감 설정)
 const DB = 'ai-gudo-cam', STORE = 'photos';
 let dbp;
 
@@ -31,3 +31,9 @@ export const listPhotos = async () => ((await run('readonly', s => s.getAll())) 
 
 // 오래 쓰면 Safari 가 저장소를 비우지 않도록 요청 (홈 화면 앱에서 효과적)
 navigator.storage?.persist?.().catch(() => {});
+
+/** 성장 루프: 이 사진 직전에 찍은 사진의 촬영 점수 (없으면 null) */
+export async function prevScore(photo) {
+  const p = (await listPhotos()).find(x => x.id !== photo.id && x.time <= photo.time && typeof x.score === 'number');
+  return p ? p.score : null;
+}
