@@ -1,34 +1,78 @@
 // AI 구도캠 분석 서버 (Cloudflare Worker)
-// 앱이 보낸 카메라 화면을 Claude에게 보내 구도·색감 조언을 받아 돌려줘요.
+//  - mode "coach" : 촬영 전 미리보기 화면 → 추천 구도, 박스 가이드, 한 줄 안내, 구도·색감 조언
+//  - mode "review": 찍은 사진 → 점수, 감지된 구도, 좋은 점 / 개선점
 // Anthropic API 키(ANTHROPIC_API_KEY)는 Worker Secret 에만 있고, 앱(브라우저)에는 절대 내려가지 않아요.
 import Anthropic from '@anthropic-ai/sdk';
 
 const MAX_IMAGE_CHARS = 5_000_000; // base64 약 3.7MB (앱은 보통 0.2~0.5MB 를 보냄)
 
-const SCHEMA = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['scene', 'score', 'summary', 'composition', 'color', 'tips'],
+// 앱의 구도 카탈로그(js/patterns.js)와 같은 목록
+const PATTERNS = {
+  thirds: '삼분할', center: '중앙', symmetry: '대칭', cross: '십자', diagonal: '대각선', triangle: '삼각형',
+  golden: '황금비', spiral: '황금나선', radial: '방사형', vanishing: '소실점', frame: '프레임(액자)',
+  lshape: 'L자', curve: 'S자 곡선', negative: '여백(미니멀)',
+};
+const PATTERN_ENUM = Object.keys(PATTERNS);
+const PATTERN_LIST = Object.entries(PATTERNS).map(([id, name]) => `${id}=${name}`).join(', ');
+
+const BOX = {
+  type: 'object', additionalProperties: false, required: ['x', 'y', 'w', 'h'],
+  properties: { x: { type: 'integer' }, y: { type: 'integer' }, w: { type: 'integer' }, h: { type: 'integer' } },
+};
+
+const COACH_SCHEMA = {
+  type: 'object', additionalProperties: false,
+  required: ['scene', 'pattern', 'pattern_reason', 'score', 'guide', 'summary', 'composition', 'color', 'tips', 'subjects'],
   properties: {
     scene: { type: 'string', description: '장면을 짧게 (예: 해변 풍경, 카페 창가 인물)' },
+    pattern: { type: 'string', enum: PATTERN_ENUM, description: '이 장면에 가장 어울리는 구도' },
+    pattern_reason: { type: 'string', description: '그 구도를 추천하는 이유와 맞추는 방법, 1-2문장' },
     score: { type: 'integer', description: '지금 화면 그대로 찍었을 때의 점수 0-100' },
+    guide: { type: 'string', description: '지금 가장 먼저 할 행동 한 줄, 25자 이내 (예: 폰을 왼쪽으로 조금 돌리세요)' },
     summary: { type: 'string', description: '한 줄 총평' },
     composition: { type: 'string', description: '구도 평가와 개선 방법, 2-3문장' },
     color: { type: 'string', description: '색감·노출·빛 평가와 개선 방법, 2-3문장' },
     tips: { type: 'array', items: { type: 'string' }, description: '지금 바로 할 수 있는 구체적 행동 3개' },
+    subjects: {
+      type: 'array', description: '주요 피사체 최대 3개 (중요한 순서). 뚜렷한 피사체가 없으면 빈 배열',
+      items: {
+        type: 'object', additionalProperties: false, required: ['label', 'box', 'target'],
+        properties: {
+          label: { type: 'string', description: '피사체 이름, 6자 이내 (예: 사람, 커피잔, 등대)' },
+          box: { ...BOX, description: '지금 피사체가 있는 영역 (픽셀, 왼쪽 위 기준 x,y 와 너비 w, 높이 h)' },
+          target: { ...BOX, description: '추천 구도에 맞추려면 피사체가 화면에서 있어야 할 영역 (픽셀, 같은 기준)' },
+        },
+      },
+    },
   },
 };
 
-const PROMPT = `당신은 스마트폰 사진 촬영을 코치하는 전문 사진작가입니다.
-이미지는 사용자가 아이폰 카메라로 지금 보고 있는 미리보기 화면이며, 아직 촬영 전입니다.
-이 장면을 더 좋은 사진으로 찍으려면 지금 무엇을 바꾸면 되는지 알려주세요.
+const REVIEW_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['score', 'pattern', 'summary', 'good', 'improve'],
+  properties: {
+    score: { type: 'integer', description: '사진 점수 0-100 (구도, 빛, 색감, 주제의 명확함 종합)' },
+    pattern: { type: 'string', enum: PATTERN_ENUM, description: '이 사진에 가장 가깝게 쓰인 구도' },
+    summary: { type: 'string', description: '한 줄 총평' },
+    good: { type: 'array', items: { type: 'string' }, description: '잘된 점 2-3개' },
+    improve: { type: 'array', items: { type: 'string' }, description: '다음에 이렇게 찍으면 더 좋아질 점 2-3개 (구체적 행동으로)' },
+  },
+};
 
-- composition: 삼분할, 수평·수직, 주제의 위치와 크기, 여백, 리딩 라인, 배경 정리 관점에서 평가하고
-  "폰을 왼쪽으로 조금", "한 걸음 다가가서", "무릎을 굽혀 낮은 각도로"처럼 몸과 폰을 어떻게 움직일지로 설명하세요.
-- color: 노출(밝기), 빛의 방향(역광·순광·측광), 색온도, 채도, 대비를 평가하고, 아이폰에서 할 수 있는 방법
-  (화면을 길게 눌러 초점·노출 고정 후 밝기 조절, 위치 이동, 촬영 후 편집 등)으로 제안하세요.
-- tips: 가장 효과가 큰 순서로 3개.
-친근한 한국어 존댓말로, 짧고 실용적으로 쓰세요.`;
+const COMMON = `당신은 스마트폰 사진 촬영을 코치하는 전문 사진작가입니다. 친근한 한국어 존댓말로, 짧고 실용적으로 쓰세요.
+구도는 다음 목록에서만 고르세요: ${PATTERN_LIST}.`;
+
+const coachPrompt = (w, h) => `${COMMON}
+이미지는 사용자가 아이폰 카메라로 지금 보고 있는 미리보기 화면(${w}x${h} 픽셀)이며, 아직 촬영 전입니다.
+- 장면에 가장 어울리는 구도 하나를 고르고, 지금 화면을 그 구도에 맞추려면 무엇을 바꿔야 하는지 알려주세요.
+- 행동은 "폰을 왼쪽으로 조금", "한 걸음 다가가서", "무릎을 굽혀 낮게"처럼 몸과 폰의 움직임으로 설명하세요.
+- subjects 의 box 와 target 은 이 ${w}x${h} 이미지 기준의 픽셀 좌표(정수)로 주세요. target 은 사용자가 조언대로 움직였을 때
+  그 피사체가 놓일 자리이며, 추천 구도의 선·교차점·영역에 맞춰야 합니다. 이미 잘 맞으면 box 와 거의 같게 두세요.
+- 색감은 노출, 빛의 방향(역광·순광·측광), 색온도, 채도를 보고, 아이폰에서 할 수 있는 방법
+  (화면을 길게 눌러 초점·노출 고정 후 밝기 조절, 위치 바꾸기, 촬영 후 편집)으로 제안하세요.`;
+
+const reviewPrompt = (w, h) => `${COMMON}
+이미지는 사용자가 아이폰으로 방금 찍은 사진(${w}x${h})입니다. 포트폴리오에 넣기 전에 평가해 주세요.
+점수는 냉정하게 매기되(보통 사진은 50-70점), 좋은 점을 먼저 인정하고 다음 촬영에 바로 쓸 수 있는 개선점을 주세요.`;
 
 export default {
   async fetch(request, env) {
@@ -59,15 +103,15 @@ export default {
       return json({ error: '앱 비밀번호가 틀렸어요.', code: 'bad_token' }, 401);
     }
 
-    let image;
-    try {
-      ({ image } = await request.json());
-    } catch {
-      return json({ error: '요청 형식이 잘못됐어요.' }, 400);
-    }
+    let body;
+    try { body = await request.json(); } catch { return json({ error: '요청 형식이 잘못됐어요.' }, 400); }
+    const { image } = body;
+    const mode = body.mode === 'review' ? 'review' : 'coach';
+    const w = Math.round(Number(body.width)), h = Math.round(Number(body.height));
     if (typeof image !== 'string' || image.length < 100 || image.length > MAX_IMAGE_CHARS || !/^[A-Za-z0-9+/=]+$/.test(image)) {
       return json({ error: '이미지가 없거나 너무 커요.' }, 400);
     }
+    if (!(w >= 64 && w <= 2576 && h >= 64 && h <= 2576)) return json({ error: '이미지 크기 정보가 잘못됐어요.' }, 400);
 
     const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
     let res;
@@ -79,12 +123,12 @@ export default {
         betas: ['server-side-fallback-2026-07-01'],
         fallbacks: 'default',
         // 촬영 중 기다리는 시간이 짧도록 effort 는 low
-        output_config: { effort: 'low', format: { type: 'json_schema', schema: SCHEMA } },
+        output_config: { effort: 'low', format: { type: 'json_schema', schema: mode === 'review' ? REVIEW_SCHEMA : COACH_SCHEMA } },
         messages: [{
           role: 'user',
           content: [
             { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image } },
-            { type: 'text', text: PROMPT },
+            { type: 'text', text: mode === 'review' ? reviewPrompt(w, h) : coachPrompt(w, h) },
           ],
         }],
       });
@@ -101,14 +145,29 @@ export default {
 
     if (res.stop_reason === 'refusal') return json({ error: '이 화면은 분석할 수 없어요.' }, 422);
     if (res.stop_reason === 'max_tokens') return json({ error: '답변이 잘렸어요. 다시 시도해 주세요.' }, 502);
-    const text = res.content.filter(b => b.type === 'text').map(b => b.text).join('');
+    let result;
     try {
-      return json({ result: JSON.parse(text) });
+      result = JSON.parse(res.content.filter(b => b.type === 'text').map(b => b.text).join(''));
     } catch {
       return json({ error: 'AI 답변을 읽지 못했어요. 다시 시도해 주세요.' }, 502);
     }
+    if (mode === 'coach') result.subjects = normalizeSubjects(result.subjects, w, h);
+    return json({ result });
   },
 };
+
+// 픽셀 박스 → 0~1 비율 (앱 화면 크기와 무관하게 그리도록)
+function normalizeSubjects(subjects, w, h) {
+  const clamp = v => Math.min(1, Math.max(0, v));
+  const norm = b => {
+    const x = clamp(b.x / w), y = clamp(b.y / h);
+    return { x, y, w: Math.min(1 - x, clamp(b.w / w)), h: Math.min(1 - y, clamp(b.h / h)) };
+  };
+  return (Array.isArray(subjects) ? subjects : [])
+    .filter(s => s?.box && s?.target && s.box.w > 0 && s.box.h > 0)
+    .slice(0, 3)
+    .map(s => ({ label: String(s.label || '').slice(0, 12), box: norm(s.box), target: norm(s.target) }));
+}
 
 // 비밀번호 비교 (길이·내용으로 시간 차이가 덜 나게)
 function safeEqual(a, b) {

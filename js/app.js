@@ -1,40 +1,38 @@
-// AI 구도캠 — 1단계: 후면 카메라 + 삼분할 격자 + 수평계 + 촬영·저장 / 2단계: AI 분석(js/ai.js)
-import { setupAI } from './ai.js';
+// AI 구도캠 — 카메라 · 구도 카탈로그 · 수평계 · 촬영/포트폴리오 · 주간 챌린지
+import { PATTERNS, byId, miniSvg, weeklyChallenge } from './patterns.js';
+import { addPhoto, putPhoto, getPhoto, deletePhoto, listPhotos } from './store.js';
+import { setupAI, reviewPhoto, esc } from './ai.js';
 
 const $ = id => document.getElementById(id);
 const video = $('video'), viewfinder = $('viewfinder'), stage = $('stage');
 
 const state = {
   stream: null,
-  grid: localStorage.getItem('grid') !== 'off',
-  tilt: 0,            // 화면 평면 기준 기울기(°)
-  motionOn: false,
-  flat: false,        // 폰을 바닥과 평행하게 든 상태 (탑뷰)
-  lastFile: null,     // 마지막 촬영 사진 (File)
-  lastUrl: null,
+  pattern: localStorage.getItem('pattern') || 'thirds',
+  tilt: 0, motionOn: false, flat: false,
+  current: null,      // 지금 보고 있는 사진 { id, blob, time, review }
+  currentUrl: null,
 };
 
-// ---------- 시작 ----------
+// ================= 시작 / 카메라 =================
 $('start-btn').addEventListener('click', async () => {
   const hint = $('start-hint');
   hint.textContent = '';
-  // 기울기 센서 권한은 반드시 탭 이벤트 안에서 먼저 요청 (iOS 규칙)
-  const motionReq = requestMotion();
+  const motionReq = requestMotion();          // iOS: 탭 이벤트 안에서 권한 요청
   try {
     await startCamera();
   } catch (e) {
     console.error(e);
-    hint.textContent = !window.isSecureContext
-      ? 'HTTPS 주소에서만 카메라를 쓸 수 있어요.'
-      : e.name === 'NotAllowedError'
-        ? '카메라 권한이 거부됐어요. 설정 > Safari > 카메라 에서 허용해 주세요.'
-        : `카메라를 켤 수 없어요 (${e.name})`;
+    hint.textContent = !window.isSecureContext ? 'HTTPS 주소에서만 카메라를 쓸 수 있어요.'
+      : e.name === 'NotAllowedError' ? '카메라 권한이 거부됐어요. 설정 > Safari > 카메라 에서 허용해 주세요.'
+      : `카메라를 켤 수 없어요 (${e.name})`;
     return;
   }
   await motionReq;
   $('start-screen').hidden = true;
   $('camera-screen').hidden = false;
   layout();
+  refreshThumb();
 });
 
 async function startCamera() {
@@ -44,7 +42,6 @@ async function startCamera() {
     state.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...base, facingMode: { exact: 'environment' } } });
   } catch (e) {
     if (e.name === 'NotAllowedError') throw e;
-    // 후면 카메라가 없는 기기(PC 등)에서는 아무 카메라나
     state.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...base, facingMode: 'environment' } });
   }
   video.srcObject = state.stream;
@@ -52,7 +49,6 @@ async function startCamera() {
   video.addEventListener('resize', layout);
 }
 
-// 앱이 백그라운드에 갔다 돌아오면 iOS가 카메라를 끊는 경우가 있어 다시 연결
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || !state.stream) return;
   const live = state.stream.getVideoTracks().some(t => t.readyState === 'live');
@@ -60,12 +56,11 @@ document.addEventListener('visibilitychange', () => {
   else video.play().catch(() => {});
 });
 
-// ---------- 뷰파인더 크기: 영상 비율 그대로 → 격자 = 실제 사진의 삼분할 ----------
+// 뷰파인더 = 영상 비율 그대로 → 가이드 선이 실제 사진과 정확히 일치
 function layout() {
   const vw = video.videoWidth, vh = video.videoHeight;
   if (!vw || !vh) return;
-  const W = stage.clientWidth, H = stage.clientHeight;
-  const a = vw / vh;
+  const W = stage.clientWidth, H = stage.clientHeight, a = vw / vh;
   let w = W, h = W / a;
   if (h > H) { h = H; w = H * a; }
   viewfinder.style.width = `${Math.round(w)}px`;
@@ -73,44 +68,62 @@ function layout() {
 }
 window.addEventListener('resize', layout);
 
-// ---------- 삼분할 격자 ----------
-function renderGrid() {
-  $('grid').classList.toggle('off', !state.grid);
-  $('grid-btn').setAttribute('aria-pressed', String(state.grid));
-  $('grid-btn').textContent = state.grid ? '격자 켜짐' : '격자 꺼짐';
+// ================= 구도 카탈로그 =================
+function setPattern(id, fromAI = false) {
+  const p = byId(id);
+  state.pattern = p.id;
+  if (!fromAI) localStorage.setItem('pattern', p.id);
+  $('grid').innerHTML = p.svg();
+  $('pattern-name').textContent = p.name;
+  $('pattern-ai').hidden = !fromAI;
+  document.querySelectorAll('.cat-card').forEach(c => c.classList.toggle('active', c.dataset.id === p.id));
+  if (p.tip) showTip(`${p.name} · ${p.tip}`);
 }
-$('grid-btn').addEventListener('click', () => {
-  state.grid = !state.grid;
-  localStorage.setItem('grid', state.grid ? 'on' : 'off');
-  renderGrid();
-});
-renderGrid();
 
-// ---------- 수평계 ----------
+let tipTimer;
+function showTip(text) {
+  const el = $('pattern-tip');
+  el.textContent = text; el.hidden = false; el.classList.remove('out');
+  clearTimeout(tipTimer);
+  tipTimer = setTimeout(() => { el.classList.add('out'); setTimeout(() => { el.hidden = true; }, 400); }, 2600);
+}
+
+$('catalog-grid').innerHTML = PATTERNS.map(p => `
+  <button class="cat-card" data-id="${p.id}">
+    ${miniSvg(p)}
+    <div class="cat-text">
+      <b>${esc(p.name)}</b>
+      <p>${esc(p.desc)}</p>
+      ${p.best ? `<span class="cat-best">${esc(p.best)}</span>` : ''}
+    </div>
+  </button>`).join('');
+$('catalog-grid').addEventListener('click', e => {
+  const card = e.target.closest('.cat-card'); if (!card) return;
+  setPattern(card.dataset.id);
+  $('catalog').hidden = true;
+});
+$('pattern-btn').addEventListener('click', () => { $('catalog').hidden = false; });
+setPattern(state.pattern);
+$('pattern-tip').hidden = true;
+
+// ================= 수평계 =================
 async function requestMotion() {
   try {
     if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
-      const r = await DeviceMotionEvent.requestPermission();
-      if (r !== 'granted') { toast('수평계를 쓰려면 동작 센서 권한을 허용해 주세요'); return; }
+      if (await DeviceMotionEvent.requestPermission() !== 'granted') { toast('수평계를 쓰려면 동작 센서 권한을 허용해 주세요'); return; }
     }
   } catch (e) { console.warn(e); return; }
-  window.addEventListener('devicemotion', onMotion);
+  window.addEventListener('devicemotion', e => {
+    const g = e.accelerationIncludingGravity;
+    if (!g || g.x == null || g.y == null) return;
+    state.motionOn = true;
+    state.flat = Math.abs(g.z) > 8.5;                         // 바닥과 평행(탑뷰)
+    const ang = Math.atan2(g.x, g.y) * 180 / Math.PI;         // 화면 평면에서 중력 방향
+    const dev = ang - Math.round(ang / 90) * 90;              // 가장 가까운 90° 기준 편차
+    state.tilt += (dev - state.tilt) * 0.25;
+  });
 }
-
-function onMotion(e) {
-  const g = e.accelerationIncludingGravity;
-  if (!g || g.x == null || g.y == null) return;
-  state.motionOn = true;
-  // 화면과 수직(폰을 바닥과 평행)에 가까우면 좌우 기울기가 의미 없음
-  state.flat = Math.abs(g.z) > 8.5;
-  // 중력 방향의 화면 평면 각도 → 가장 가까운 90° 기준 편차
-  // (세로/가로로 들어도, iOS/Android 부호가 반대여도 같은 결과)
-  const ang = Math.atan2(g.x, g.y) * 180 / Math.PI;
-  const dev = ang - Math.round(ang / 90) * 90;
-  state.tilt += (dev - state.tilt) * 0.25;   // 떨림 완화
-}
-
-function renderLevel() {
+(function renderLevel() {
   const el = $('level');
   el.hidden = !state.motionOn || state.flat;
   if (!el.hidden) {
@@ -120,75 +133,155 @@ function renderLevel() {
     el.classList.toggle('ok', Math.abs(t) < 1);
   }
   requestAnimationFrame(renderLevel);
-}
-requestAnimationFrame(renderLevel);
+})();
 
-// ---------- 촬영 ----------
-$('shutter').addEventListener('click', capture);
-
-async function capture() {
+// ================= 촬영 =================
+$('shutter').addEventListener('click', async () => {
   const vw = video.videoWidth, vh = video.videoHeight;
   if (!vw) return;
   const flash = $('flash');
   flash.classList.add('on'); setTimeout(() => flash.classList.remove('on'), 60);
-
   const c = document.createElement('canvas');
   c.width = vw; c.height = vh;
   c.getContext('2d').drawImage(video, 0, 0, vw, vh);
   const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92));
   if (!blob) { toast('사진을 만들 수 없어요'); return; }
+  const id = await addPhoto(blob, { guide: state.pattern });
+  await openPhoto(await getPhoto(id), '방금 찍은 사진');
+  refreshThumb();
+});
 
-  const name = `AIgudo_${stamp()}.jpg`;
-  state.lastFile = new File([blob], name, { type: 'image/jpeg' });
-  if (state.lastUrl) URL.revokeObjectURL(state.lastUrl);
-  state.lastUrl = URL.createObjectURL(blob);
-  $('thumb').src = state.lastUrl;
-  openPreview();
+async function refreshThumb() {
+  const [p] = await listPhotos();
+  const img = $('thumb');
+  if (img.src) URL.revokeObjectURL(img.src);
+  if (p) { img.src = URL.createObjectURL(p.blob); $('thumb-empty').hidden = true; }
+  else { img.removeAttribute('src'); $('thumb-empty').hidden = false; }
 }
 
-function stamp() {
-  const d = new Date(), p = n => String(n).padStart(2, '0');
-  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
-}
-
-function openPreview() {
-  if (!state.lastUrl) return;
-  $('preview-img').src = state.lastUrl;
+// ================= 사진 보기 / 저장 / AI 평가 =================
+async function openPhoto(photo, title) {
+  state.current = photo;
+  if (state.currentUrl) URL.revokeObjectURL(state.currentUrl);
+  state.currentUrl = URL.createObjectURL(photo.blob);
+  $('preview-title').textContent = title || new Date(photo.time).toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'short' });
+  $('preview-img').src = state.currentUrl;
+  renderReview(photo.review);
   $('preview').hidden = false;
 }
-$('thumb-btn').addEventListener('click', openPreview);
-$('preview-close').addEventListener('click', () => { $('preview').hidden = true; });
-$('preview').addEventListener('click', e => { if (e.target.id === 'preview') $('preview').hidden = true; });
 
-// 저장: iPhone은 공유 시트 → "이미지 저장" 으로 사진 앱에 저장
-// (공유는 탭 직후에만 허용되므로, 사진을 미리 만들어두고 버튼 탭에서 바로 호출)
+function renderReview(r) {
+  const btn = $('preview-review');
+  btn.textContent = r ? '다시 평가' : 'AI 평가';
+  if (!r) { $('review').innerHTML = ''; return; }
+  const p = byId(r.pattern);
+  $('review').innerHTML = `
+    <div class="ai-top">
+      <div class="ai-score">${esc(r.score)}<small>점</small></div>
+      <div><span class="chip">${esc(p.name)} 구도</span><div class="ai-summary small">${esc(r.summary)}</div></div>
+    </div>
+    <section class="ai-sec"><h3>👍 좋은 점</h3><ul>${(r.good || []).map(t => `<li>${esc(t)}</li>`).join('')}</ul></section>
+    <section class="ai-sec"><h3>🔧 다음엔 이렇게</h3><ul>${(r.improve || []).map(t => `<li>${esc(t)}</li>`).join('')}</ul></section>`;
+}
+
+$('preview-review').addEventListener('click', async () => {
+  const photo = state.current; if (!photo) return;
+  const btn = $('preview-review');
+  btn.disabled = true; btn.textContent = '평가 중…';
+  $('review').innerHTML = `<div class="ai-loading"><div class="spinner"></div>AI가 사진을 평가하고 있어요…</div>`;
+  try {
+    photo.review = await reviewPhoto(photo.blob);
+    await putPhoto(photo);
+    renderReview(photo.review);
+    if (!$('portfolio').hidden) renderPortfolio();
+  } catch (e) {
+    $('review').innerHTML = `<div class="ai-error">${esc(e.message)}</div>`;
+    btn.textContent = 'AI 평가';
+    if (e.code === 'no_token' || e.code === 'bad_token') $('settings-btn').click();
+  } finally { btn.disabled = false; }
+});
+
+// iPhone: 공유 시트 → "이미지 저장". 공유는 탭 직후에만 되므로 파일을 미리 만들어 둔 상태에서 호출
 $('preview-save').addEventListener('click', async () => {
-  const file = state.lastFile;
-  if (!file) return;
+  const photo = state.current; if (!photo) return;
+  const file = new File([photo.blob], `AIgudo_${stamp(photo.time)}.jpg`, { type: 'image/jpeg' });
   if (navigator.canShare?.({ files: [file] })) {
-    try {
-      await navigator.share({ files: [file] });
-      return;
-    } catch (e) {
-      if (e.name === 'AbortError') return;   // 사용자가 공유 시트를 닫음
-      console.warn(e);
-    }
+    try { await navigator.share({ files: [file] }); return; }
+    catch (e) { if (e.name === 'AbortError') return; console.warn(e); }
   }
-  // 공유를 못 쓰는 브라우저: 파일 다운로드
   const a = document.createElement('a');
-  a.href = state.lastUrl; a.download = file.name;
+  a.href = state.currentUrl; a.download = file.name;
   document.body.appendChild(a); a.click(); a.remove();
 });
 
-// ---------- 공통 ----------
+$('preview-delete').addEventListener('click', async () => {
+  const photo = state.current; if (!photo || !confirm('이 사진을 포트폴리오에서 삭제할까요?\n(사진 앱에 저장한 사진은 그대로예요)')) return;
+  await deletePhoto(photo.id);
+  $('preview').hidden = true;
+  refreshThumb();
+  if (!$('portfolio').hidden) renderPortfolio();
+});
+
+function stamp(t) {
+  const d = new Date(t), p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+// ================= 포트폴리오 + 주간 챌린지 =================
+let gridUrls = [];
+async function renderPortfolio() {
+  const photos = await listPhotos();
+  const ch = weeklyChallenge();
+  const done = photos.filter(p => p.time >= ch.start && p.time < ch.end && p.review?.pattern === ch.pattern.id && p.review.score >= ch.minScore).length;
+  const left = Math.ceil((ch.end - Date.now()) / 864e5);
+  $('challenge').innerHTML = `
+    <div class="challenge ${done >= ch.goal ? 'done' : ''}">
+      ${miniSvg(ch.pattern)}
+      <div class="ch-text">
+        <span class="ch-label">이번 주 챌린지 · ${left}일 남음</span>
+        <b>${esc(ch.pattern.name)} 구도로 ${ch.minScore}점 이상 ${ch.goal}장</b>
+        <div class="ch-bar"><i style="width:${Math.min(100, done / ch.goal * 100)}%"></i></div>
+        <span class="ch-count">${done >= ch.goal ? '달성! 🎉' : `${done} / ${ch.goal}`} <button class="ch-try" data-id="${ch.pattern.id}">이 구도로 찍기 ›</button></span>
+      </div>
+    </div>`;
+
+  const reviewed = photos.filter(p => p.review);
+  const avg = reviewed.length ? Math.round(reviewed.reduce((s, p) => s + p.review.score, 0) / reviewed.length) : null;
+  const best = reviewed.length ? Math.max(...reviewed.map(p => p.review.score)) : null;
+  $('stats').innerHTML = `
+    <div class="stat"><b>${photos.length}</b><span>사진</span></div>
+    <div class="stat"><b>${avg ?? '-'}</b><span>평균 점수</span></div>
+    <div class="stat"><b>${best ?? '-'}</b><span>최고 점수</span></div>`;
+
+  gridUrls.forEach(u => URL.revokeObjectURL(u));
+  gridUrls = photos.map(p => URL.createObjectURL(p.blob));
+  $('portfolio-grid').innerHTML = photos.length ? photos.map((p, i) => `
+    <button class="pf-item" data-id="${p.id}">
+      <img src="${gridUrls[i]}" alt="" loading="lazy" />
+      ${p.review ? `<span class="pf-score">${p.review.score}</span>` : ''}
+    </button>`).join('') : `<div class="empty">아직 사진이 없어요.<br />찍고 AI 평가를 받아 포트폴리오를 채워보세요.</div>`;
+}
+
+$('thumb-btn').addEventListener('click', async () => { await renderPortfolio(); $('portfolio').hidden = false; });
+$('portfolio').addEventListener('click', async e => {
+  const item = e.target.closest('.pf-item');
+  if (item) { const p = await getPhoto(Number(item.dataset.id)); if (p) openPhoto(p); return; }
+  const tryBtn = e.target.closest('.ch-try');
+  if (tryBtn) { setPattern(tryBtn.dataset.id); $('portfolio').hidden = true; }
+});
+
+// ================= 공통 =================
+document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => { $(b.dataset.close).hidden = true; }));
+document.querySelectorAll('.sheet').forEach(s => s.addEventListener('click', e => { if (e.target === s) s.hidden = true; }));
+
 let toastTimer;
-export function toast(msg, ms = 2200) {
+function toast(msg, ms = 2200) {
   const el = $('toast');
   el.textContent = msg; el.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('show'), ms);
 }
 
-setupAI({ video, toast });
+setupAI({ video, toast, onPattern: id => setPattern(id, true) });
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

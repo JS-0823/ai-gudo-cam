@@ -19,7 +19,7 @@
   <section id="start-screen">
     <img src="icons/icon.svg" alt="" class="start-logo" />
     <h1>AI 구도캠</h1>
-    <p>삼분할 격자와 수평계로<br />반듯한 사진을 찍어보세요</p>
+    <p>14가지 구도 가이드와 AI 코치가<br />찍기 전에 더 좋은 구도를 알려드려요</p>
     <button id="start-btn" class="btn-mint">카메라 시작</button>
     <p class="hint" id="start-hint"></p>
   </section>
@@ -27,51 +27,77 @@
   <!-- 카메라 화면 -->
   <main id="camera-screen" hidden>
     <header id="topbar">
-      <span class="brand">AI 구도캠</span>
+      <button id="pattern-btn" class="pill pattern-pill"><span class="muted">구도</span> <b id="pattern-name">삼분할</b> <span id="pattern-ai" class="ai-tag" hidden>AI</span> ▾</button>
       <div class="top-right">
-        <button id="grid-btn" class="pill" aria-pressed="true">격자 켜짐</button>
-        <button id="settings-btn" class="pill" aria-label="설정">⚙︎</button>
+        <button id="live-btn" class="pill" aria-pressed="false">LIVE</button>
+        <button id="settings-btn" class="pill icon" aria-label="설정">⚙︎</button>
       </div>
     </header>
 
     <div id="stage">
       <div id="viewfinder">
         <video id="video" playsinline muted autoplay></video>
-        <svg id="grid" viewBox="0 0 3 3" preserveAspectRatio="none" aria-hidden="true">
-          <line x1="1" y1="0" x2="1" y2="3" /><line x1="2" y1="0" x2="2" y2="3" />
-          <line x1="0" y1="1" x2="3" y2="1" /><line x1="0" y1="2" x2="3" y2="2" />
-        </svg>
+        <svg id="grid" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <svg id="boxes" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
         <div id="level" hidden>
           <div id="level-ref"></div>
           <div id="level-line"></div>
           <span id="level-text">0°</span>
         </div>
+        <button id="coach" hidden>
+          <span id="coach-score">--</span>
+          <span id="coach-text"></span>
+          <span class="coach-more">자세히 ›</span>
+        </button>
+        <div id="pattern-tip" hidden></div>
         <div id="flash"></div>
       </div>
     </div>
 
     <footer id="controls">
-      <button id="thumb-btn" class="round" aria-label="마지막 사진"><img id="thumb" alt="" /></button>
+      <button id="thumb-btn" class="round" aria-label="포트폴리오"><img id="thumb" alt="" /><span id="thumb-empty">▦</span></button>
       <button id="shutter" aria-label="촬영"><span></span></button>
-      <button id="ai-btn" class="round ai" aria-label="AI 분석">AI<small>분석</small></button>
+      <button id="ai-btn" class="round ai" aria-label="AI 분석">AI<small>코치</small></button>
     </footer>
   </main>
 
-  <!-- 촬영 미리보기 / 저장 -->
-  <div id="preview" class="sheet" hidden>
-    <div class="sheet-card">
-      <img id="preview-img" alt="촬영한 사진" />
-      <div class="sheet-actions">
-        <button id="preview-close" class="btn-ghost">닫기</button>
-        <button id="preview-save" class="btn-mint">사진 앱에 저장</button>
-      </div>
+  <!-- 구도 카탈로그 -->
+  <div id="catalog" class="sheet" hidden>
+    <div class="sheet-card tall">
+      <div class="sheet-head"><h2>구도 카탈로그</h2><button class="close" data-close="catalog" aria-label="닫기">✕</button></div>
+      <p class="note">구도를 고르면 화면에 가이드 선이 나와요. AI 코치는 장면에 맞는 구도를 자동으로 골라줘요.</p>
+      <div id="catalog-grid"></div>
     </div>
   </div>
 
-  <!-- AI 분석 결과 -->
+  <!-- 사진 보기 (촬영 직후 / 포트폴리오) -->
+  <div id="preview" class="sheet" hidden>
+    <div class="sheet-card tall">
+      <div class="sheet-head"><h2 id="preview-title">방금 찍은 사진</h2><button class="close" data-close="preview" aria-label="닫기">✕</button></div>
+      <img id="preview-img" alt="사진" />
+      <div id="review"></div>
+      <div class="sheet-actions">
+        <button id="preview-review" class="btn-ghost">AI 평가</button>
+        <button id="preview-save" class="btn-mint">사진 앱에 저장</button>
+      </div>
+      <button id="preview-delete" class="link-danger">포트폴리오에서 삭제</button>
+    </div>
+  </div>
+
+  <!-- 포트폴리오 + 주간 챌린지 -->
+  <div id="portfolio" class="sheet" hidden>
+    <div class="sheet-card tall">
+      <div class="sheet-head"><h2>포트폴리오</h2><button class="close" data-close="portfolio" aria-label="닫기">✕</button></div>
+      <div id="challenge"></div>
+      <div id="stats"></div>
+      <div id="portfolio-grid"></div>
+    </div>
+  </div>
+
+  <!-- AI 코치 상세 -->
   <div id="ai-sheet" class="sheet" hidden>
-    <div class="sheet-card">
-      <div class="sheet-head"><h2>AI 구도·색감 조언</h2><button class="close" data-close="ai-sheet" aria-label="닫기">✕</button></div>
+    <div class="sheet-card tall">
+      <div class="sheet-head"><h2>AI 코치</h2><button class="close" data-close="ai-sheet" aria-label="닫기">✕</button></div>
       <div id="ai-body"></div>
     </div>
   </div>
@@ -88,7 +114,8 @@
         <span>AI 서버 주소</span>
         <input id="set-url" type="url" autocomplete="off" inputmode="url" />
       </label>
-      <p class="note">API 키는 이 폰에 저장되지 않아요. Cloudflare Worker 에만 보관되고, 이 앱은 비밀번호로만 접속해요.</p>
+      <p class="note">API 키는 이 폰에 저장되지 않아요. Cloudflare Worker 에만 보관되고, 이 앱은 비밀번호로만 접속해요.<br />
+        LIVE 코칭은 몇 초마다 AI 를 호출해서 사용료가 계속 나와요 (3분 뒤 자동 종료).</p>
       <div class="sheet-actions">
         <button id="set-test" class="btn-ghost">연결 확인</button>
         <button id="set-save" class="btn-mint">저장</button>
