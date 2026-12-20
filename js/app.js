@@ -19,7 +19,10 @@ const state = {
 async function boot(fromTap) {
   const hint = $('start-hint');
   hint.textContent = '';
-  const motionReq = fromTap ? requestMotion(true) : Promise.resolve(listenMotion());
+  // 동작 센서 권한은 맨 처음 한 번만 자동으로 물어요. 그 뒤로는 "수평계" 버튼을 눌렀을 때만.
+  const askMotion = fromTap && !localStorage.getItem('motion-asked');
+  if (askMotion) localStorage.setItem('motion-asked', '1');
+  const motionReq = askMotion ? requestMotion(true) : Promise.resolve(listenMotion());
   try {
     await startCamera();
   } catch (e) {
@@ -36,7 +39,7 @@ async function boot(fromTap) {
   $('camera-screen').hidden = false;
   layout();
   refreshThumb();
-  if (!fromTap) setTimeout(() => { if (!state.motionOn && needsMotionPermission()) $('motion-btn').hidden = false; }, 1500);
+  setTimeout(() => { if (!state.motionOn && needsMotionPermission()) $('motion-btn').hidden = false; }, 1500);
 }
 $('start-btn').addEventListener('click', () => boot(true));
 
