@@ -1,7 +1,7 @@
 {
   // AI 구도캠 분석 서버 — Anthropic API 키는 여기 코드가 아니라 Cloudflare "Secrets"에 저장해요.
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "ai-gudo-cam-api",
+  "name": "ai-gudo-cam",
   "main": "src/index.js",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],

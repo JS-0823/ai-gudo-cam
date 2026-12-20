@@ -1,7 +1,7 @@
 // AI 코치 / 사진 평가 — Cloudflare Worker 를 통해 Claude 호출 (API 키는 Worker 에만 있음)
 import { byId } from './patterns.js';
 
-const DEFAULT_URL = 'https://ai-gudo-cam-api.sinjisub99.workers.dev';
+const DEFAULT_URL = 'https://ai-gudo-cam.sinjisub99.workers.dev';
 const LIVE_MAX_MS = 3 * 60 * 1000;   // LIVE 코칭 자동 종료 (사용료 보호)
 const LIVE_GAP_MS = 2500;            // 응답 후 다음 분석까지 쉬는 시간
 const BOX_TTL_MS = 15000;            // 한 번 분석한 박스 가이드 표시 시간

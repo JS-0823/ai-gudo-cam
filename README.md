@@ -67,13 +67,13 @@ worker/                   Cloudflare Worker (API 키 보관, Claude 호출)
 1. https://dash.cloudflare.com → **Workers & Pages** → **Create application**
 2. **Import a repository** (또는 *Continue with GitHub*) → GitHub 로그인/권한 허용 → `ai-gudo-cam` 선택
 3. 설정
-   - Project name: **`ai-gudo-cam-api`** (wrangler.jsonc 의 name 과 같아야 해요)
+   - Project name: **`ai-gudo-cam`** (wrangler.jsonc 의 name 과 같아야 해요)
    - Build command: 비워두기
    - Deploy command: `npx wrangler deploy`
    - Advanced settings → **Root directory / Path: `worker`**
    - 브랜치: `claude/ai-camera-composition-app-h5b9vc` (main에 합쳤다면 `main`)
      — 처음 화면에 없으면 만든 뒤 **Settings → Build → Branch control**에서 바꾸기
-4. **Deploy** → 빌드가 끝나면 주소: `https://ai-gudo-cam-api.sinjisub99.workers.dev`
+4. **Deploy** → 빌드가 끝나면 주소: `https://ai-gudo-cam.sinjisub99.workers.dev`
 
 ### ② 비밀값(Secret) 넣기
 
@@ -89,7 +89,7 @@ Worker → **Settings → Variables and Secrets → Add** → Type **Secret**
 
 ### 2단계 아이폰 테스트
 
-1. Safari로 **https://ai-gudo-cam-api.sinjisub99.workers.dev/health** 열기
+1. Safari로 **https://ai-gudo-cam.sinjisub99.workers.dev/health** 열기
    → `{"ok":true,"apiKey":true,"appToken":true}` 이면 서버 준비 완료
 2. 홈 화면의 **AI 구도캠** 실행 → 오른쪽 위 **⚙︎** → **앱 비밀번호**에 `APP_TOKEN` 입력
    → **연결 확인** → "연결 성공! 비밀번호도 맞아요 ✅" → **저장**
