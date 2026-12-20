@@ -1,8 +1,8 @@
 // AI 구도캠 — 카메라 · 구도 카탈로그 · 수평계 · 촬영/포트폴리오 · 주간 챌린지
 import { PATTERNS, byId, miniSvg, weeklyChallenge } from './patterns.js';
-import { addPhoto, putPhoto, getPhoto, deletePhoto, listPhotos, prevScore } from './store.js';
-import { setupAI, reviewPhoto, esc } from './ai.js';
-import { setupLookEditor } from './edit.js';
+import { addPhoto, listPhotos } from './store.js';
+import { setupAI, esc } from './ai.js';
+import { setupLibrary } from './library.js';
 
 const $ = id => document.getElementById(id);
 const video = $('video'), viewfinder = $('viewfinder'), stage = $('stage');
@@ -256,24 +256,9 @@ $('shutter').addEventListener('click', async () => {
   c.width = c.height = 0;                                // iOS: 큰 캔버스 메모리 바로 돌려주기
   if (!blob) { toast('사진을 만들 수 없어요'); return; }
   const id = await addPhoto(blob, { guide: state.pattern, edit: ai?.lastEdit() || null, match: stats?.match ?? null, score: stats?.score ?? null });
-  const photo = await getPhoto(id);
-  await openPhoto(photo, '방금 찍은 사진');
-  showGrowth(photo);
   refreshThumb();
+  await library.open({ id, from: 'camera', growth: true });
 });
-
-// 성장 루프: 찍은 직후 미리보기 위에 잠깐 — "목표 구도 일치율 92%" + "78점 (+14점)"
-async function showGrowth(photo) {
-  const el = $('growth');
-  if (photo.score == null) { el.hidden = true; return; }
-  const prev = await prevScore(photo);
-  const d = prev == null ? null : photo.score - prev;
-  el.innerHTML = `${photo.match != null ? `<b>목표 구도 일치율 ${photo.match}%</b>` : ''}
-    <small>촬영 점수 ${photo.score}점${d == null ? '' : ` <span class="${d >= 0 ? 'up' : 'down'}">(${d >= 0 ? '+' : ''}${d}점)</span>`}</small>`;
-  el.classList.remove('out'); el.hidden = false;
-  clearTimeout(el._t);
-  el._t = setTimeout(() => { el.classList.add('out'); el._t = setTimeout(() => { el.hidden = true; }, 500); }, 3500);
-}
 
 async function refreshThumb() {
   const [p] = await listPhotos();
@@ -283,133 +268,15 @@ async function refreshThumb() {
   else { img.removeAttribute('src'); $('thumb-empty').hidden = false; }
 }
 
-// ================= 사진 보기 / 저장 / AI 평가 =================
-async function openPhoto(photo, title) {
-  state.current = photo;
-  if (state.currentUrl) URL.revokeObjectURL(state.currentUrl);
-  state.currentUrl = URL.createObjectURL(photo.blob);
-  $('preview-title').textContent = title || new Date(photo.time).toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'short' });
-  $('growth').hidden = true;
-  renderReview(photo.review);
-  $('preview').hidden = false;
-  editor.open(photo).catch(e => console.error(e));
-}
-
-// 필름 색감 편집기: 손을 떼면 전체 해상도로 보정해서 저장 (원본은 photo.original 에 보관)
-const editor = setupLookEditor({
+// ================= 사진 보관함 (그리드 → 전체화면 뷰어 → 보정) =================
+const library = setupLibrary({
   toast,
-  onCommit: photo => {
-    if (state.current?.id === photo.id) { URL.revokeObjectURL(state.currentUrl); state.currentUrl = URL.createObjectURL(photo.blob); }
-    refreshThumb();
-    if (!$('portfolio').hidden) renderPortfolio();
-  },
+  onChange: refreshThumb,
+  onClose: resumeVideo,
+  setPattern: id => setPattern(id),
+  openSettings: () => $('settings-btn').click(),
 });
-
-function renderReview(r) {
-  const btn = $('preview-review');
-  btn.textContent = r ? '다시 평가' : 'AI 평가';
-  if (!r) { $('review').innerHTML = ''; return; }
-  const p = byId(r.pattern);
-  $('review').innerHTML = `
-    <div class="ai-top">
-      <div class="ai-score">${esc(r.score)}<small>점</small></div>
-      <div><span class="chip">${esc(p.name)} 구도</span><div class="ai-summary small">${esc(r.summary)}</div></div>
-    </div>
-    <section class="ai-sec"><h3>👍 좋은 점</h3><ul>${(r.good || []).map(t => `<li>${esc(t)}</li>`).join('')}</ul></section>
-    <section class="ai-sec"><h3>🔧 다음엔 이렇게</h3><ul>${(r.improve || []).map(t => `<li>${esc(t)}</li>`).join('')}</ul></section>`;
-}
-
-$('preview-review').addEventListener('click', async () => {
-  const photo = state.current; if (!photo) return;
-  const btn = $('preview-review');
-  btn.disabled = true; btn.textContent = '평가 중…';
-  $('review').innerHTML = `<div class="ai-loading"><div class="spinner"></div>AI가 사진을 평가하고 있어요…</div>`;
-  try {
-    photo.review = await reviewPhoto(photo.blob);
-    await putPhoto(photo);
-    renderReview(photo.review);
-    if (!$('portfolio').hidden) renderPortfolio();
-  } catch (e) {
-    $('review').innerHTML = `<div class="ai-error">${esc(e.message)}</div>`;
-    btn.textContent = 'AI 평가';
-    if (e.code === 'no_token' || e.code === 'bad_token') $('settings-btn').click();
-  } finally { btn.disabled = false; }
-});
-
-// iPhone: 공유 시트 → "이미지 저장". 공유는 탭 직후에만 되므로 파일을 미리 만들어 둔 상태에서 호출
-$('preview-save').addEventListener('click', async () => {
-  const photo = state.current; if (!photo) return;
-  if (editor.pending()) {
-    // 보정 마무리 중이면 기다렸다가 (공유 시트는 탭 직후에만 열려서 한 번 더 눌러야 할 수 있어요)
-    await editor.flush();
-    toast('보정을 적용했어요. 한 번 더 눌러 저장해 주세요');
-    return;
-  }
-  const file = new File([photo.blob], `AIgudo_${stamp(photo.time)}.jpg`, { type: 'image/jpeg' });
-  if (navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file] }); return; }
-    catch (e) { if (e.name === 'AbortError') return; console.warn(e); }
-  }
-  const a = document.createElement('a');
-  a.href = state.currentUrl; a.download = file.name;
-  document.body.appendChild(a); a.click(); a.remove();
-});
-
-$('preview-delete').addEventListener('click', async () => {
-  const photo = state.current; if (!photo || !confirm('이 사진을 포트폴리오에서 삭제할까요?\n(사진 앱에 저장한 사진은 그대로예요)')) return;
-  await deletePhoto(photo.id);
-  $('preview').hidden = true;
-  refreshThumb();
-  if (!$('portfolio').hidden) renderPortfolio();
-});
-
-function stamp(t) {
-  const d = new Date(t), p = n => String(n).padStart(2, '0');
-  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
-}
-
-// ================= 포트폴리오 + 주간 챌린지 =================
-let gridUrls = [];
-async function renderPortfolio() {
-  const photos = await listPhotos();
-  const ch = weeklyChallenge();
-  const done = photos.filter(p => p.time >= ch.start && p.time < ch.end && p.review?.pattern === ch.pattern.id && p.review.score >= ch.minScore).length;
-  const left = Math.ceil((ch.end - Date.now()) / 864e5);
-  $('challenge').innerHTML = `
-    <div class="challenge ${done >= ch.goal ? 'done' : ''}">
-      ${miniSvg(ch.pattern)}
-      <div class="ch-text">
-        <span class="ch-label">이번 주 챌린지 · ${left}일 남음</span>
-        <b>${esc(ch.pattern.name)} 구도로 ${ch.minScore}점 이상 ${ch.goal}장</b>
-        <div class="ch-bar"><i style="width:${Math.min(100, done / ch.goal * 100)}%"></i></div>
-        <span class="ch-count">${done >= ch.goal ? '달성! 🎉' : `${done} / ${ch.goal}`} <button class="ch-try" data-id="${ch.pattern.id}">이 구도로 찍기 ›</button></span>
-      </div>
-    </div>`;
-
-  const reviewed = photos.filter(p => p.review);
-  const avg = reviewed.length ? Math.round(reviewed.reduce((s, p) => s + p.review.score, 0) / reviewed.length) : null;
-  const best = reviewed.length ? Math.max(...reviewed.map(p => p.review.score)) : null;
-  $('stats').innerHTML = `
-    <div class="stat"><b>${photos.length}</b><span>사진</span></div>
-    <div class="stat"><b>${avg ?? '-'}</b><span>평균 점수</span></div>
-    <div class="stat"><b>${best ?? '-'}</b><span>최고 점수</span></div>`;
-
-  gridUrls.forEach(u => URL.revokeObjectURL(u));
-  gridUrls = photos.map(p => URL.createObjectURL(p.blob));
-  $('portfolio-grid').innerHTML = photos.length ? photos.map((p, i) => `
-    <button class="pf-item" data-id="${p.id}">
-      <img src="${gridUrls[i]}" alt="" loading="lazy" />
-      ${p.review ? `<span class="pf-score">${p.review.score}</span>` : ''}
-    </button>`).join('') : `<div class="empty">아직 사진이 없어요.<br />찍고 AI 평가를 받아 포트폴리오를 채워보세요.</div>`;
-}
-
-$('thumb-btn').addEventListener('click', async () => { await renderPortfolio(); $('portfolio').hidden = false; });
-$('portfolio').addEventListener('click', async e => {
-  const item = e.target.closest('.pf-item');
-  if (item) { const p = await getPhoto(Number(item.dataset.id)); if (p) openPhoto(p); return; }
-  const tryBtn = e.target.closest('.ch-try');
-  if (tryBtn) { setPattern(tryBtn.dataset.id); $('portfolio').hidden = true; }
-});
+$('thumb-btn').addEventListener('click', () => library.open());
 
 // ================= 공통 =================
 document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => { $(b.dataset.close).hidden = true; resumeVideo(); }));
@@ -417,7 +284,7 @@ document.querySelectorAll('.sheet').forEach(s => s.addEventListener('click', e =
 
 // 카메라 화면이 멈추지 않게: 시트를 닫으면 영상 다시 재생, 영상이 1초 넘게 멈춰 있으면 재생 → 그래도 안 되면 카메라 다시 켜기
 function resumeVideo() { if (state.stream && video.paused) video.play().catch(() => {}); }
-const sheetOpen = () => [...document.querySelectorAll('.sheet')].some(s => !s.hidden);
+const sheetOpen = () => [...document.querySelectorAll('.sheet, .view')].some(s => !s.hidden);
 let wd = { t: -1, since: 0, busy: false };
 setInterval(async () => {
   if (document.hidden || $('camera-screen').hidden || !state.stream || sheetOpen() || wd.busy) { wd.since = 0; wd.t = -1; return; }
@@ -473,7 +340,7 @@ const ai = setupAI({
 });
 
 // 앱 버전 (⚙︎ 설정 아래에 보여요 — 아이폰에 새 버전이 들어왔는지 확인용)
-const APP_VERSION = 'v26';
+const APP_VERSION = 'v27';
 $('app-version').textContent = `앱 버전 ${APP_VERSION}`;
 
 // 서비스 워커: 새 버전이 설치되면 자동으로 한 번 새로고침해서 바로 반영

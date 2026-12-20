@@ -1,6 +1,7 @@
 // 필름 색감 보정 — WebGL 셰이더로 폰 안에서 계산 (원본은 IndexedDB 에 따로 보관해서 언제든 되돌리기)
 // 프리셋 값 출처: peva3/EmulsionPresets (MIT) 의 Lightroom 값 → 이 엔진 단위로 그대로 사용
 import { putPhoto, addRecipe, deleteRecipe, listRecipes, renameRecipe } from './store.js';
+import { ask } from './ui.js';
 
 export const PRESETS = [
   { id: 'portra400', label: '따뜻한 인물 · Portra 400', exposure: 0.50, contrast: -7.5, highlights: -55, shadows: 32, whites: -2, blacks: 12, hsl: { hO: -3, hY: -8, hG: -15, hB: -5, sO: -5, sG: -22.5, sB: -15, lO: 15, lB: -10 }, grade: { shadowH: 210, shadowS: 8, highH: 45, highS: 12 }, grain: 28 },
@@ -38,6 +39,30 @@ export function buildParams(look, aiEdit) {
   };
 }
 export const isIdentity = look => !look || ((look.preset === 'clean' || look.strength === 0) && ADJ_KEYS.every(([key]) => !(look.adj?.[key])));
+
+// ---------------- 내 레시피 ↔ 사진 (편집 화면 · 사진 뷰어 · 일괄 적용 공통) ----------------
+export const presetName = id => id === 'clean' ? '원본' : id === 'ai' ? 'AI 추천' : (PRESETS.find(p => p.id === id)?.label.split(' · ')[1] || id);
+export const recipeSub = r => `${presetName(r.preset)}${r.preset === 'clean' ? '' : ` · ${r.strength}%`}`;
+/** 저장된 레시피 → 사진에 적용할 look */
+export const recipeLook = r => ({ preset: r.preset, strength: r.strength, adj: { ...ZERO_ADJ, ...r.adj }, recipe: r.id, ...(r.base ? { base: r.base } : {}) });
+/** 지금 보정값(look) → 저장할 레시피. AI 추천은 사진마다 값이 달라서 그 순간의 값을 같이 담아요 */
+export function makeRecipe(name, look, photo) {
+  const r = { name, preset: look.preset, strength: look.strength, adj: { ...ZERO_ADJ, ...look.adj } };
+  const base = look.base || (look.preset === 'ai' ? aiBase(photo.edit) : null);
+  if (base) r.base = base;
+  return r;
+}
+/** 레시피 저장 기본 이름 제안 */
+export const suggestName = (look, photo) => look.recipe ? '' : look.preset === 'clean' ? '내 보정' : look.preset === 'ai'
+  ? (photo.edit?.style || 'AI 추천') : PRESETS.find(p => p.id === look.preset)?.label.split(' · ')[0] || '';
+/** 사진 한 장에 look 적용 (원본은 photo.original 에 보존, 전체 해상도로 다시 계산해서 저장) */
+export async function applyLook(photo, look) {
+  const orig = photo.original || photo.blob;
+  if (isIdentity(look)) { photo.blob = orig; photo.original = null; photo.look = null; }
+  else { photo.blob = await renderBlob(orig, look, photo.edit); photo.original = orig; photo.look = look; }
+  await putPhoto(photo);
+  return photo;
+}
 
 // ---------------- WebGL 엔진 ----------------
 const VS = `attribute vec2 p; varying vec2 v; void main(){ v = p * .5 + .5; gl_Position = vec4(p, 0., 1.); }`;
@@ -164,9 +189,10 @@ export async function renderBlob(blob, look, aiEdit) {
     if (exportEngine.ok) {
       const k = Math.min(1, exportEngine.max / Math.max(w, h));
       w = Math.round(w * k); h = Math.round(h * k);
-      const src = k < 1 ? scaled(bmp, w, h) : bmp;
+      // ImageBitmap 은 WebGL 에서 UNPACK_FLIP_Y 가 무시돼서 위아래가 뒤집혀요 → 항상 캔버스로 거쳐서 올리기
+      const src = scaled(bmp, w, h);
       exportEngine.setSource(src, w, h);
-      if (src !== bmp) src.width = src.height = 0;
+      src.width = src.height = 0;
       try {
         if (exportEngine.gl.drawingBufferWidth === w) {
           exportEngine.render(P);
@@ -202,12 +228,11 @@ export function setupLookEditor({ onCommit, toast }) {
     <label class="fine-row"><span>${n}</span><input type="range" min="-100" max="100" step="1" value="0" data-k="${k}" /><b data-v="${k}">0</b></label>`).join('');
 
   const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const presetName = id => id === 'clean' ? '원본' : id === 'ai' ? 'AI 추천' : (PRESETS.find(p => p.id === id)?.label.split(' · ')[1] || id);
   // 칩 순서: 깨끗한 원본 · AI 추천 · 내 레시피(최근 저장 순) · 기본 필름 6종
   function renderChips() {
     const cur = st.look?.recipe ? `r:${st.look.recipe}` : st.look?.preset || 'clean';
     const items = [['clean', '깨끗한 원본', '원본'], ...(st.photo.edit ? [['ai', 'AI 추천', st.photo.edit.style || '맞춤']] : []),
-      ...st.recipes.map(r => [`r:${r.id}`, r.name, `${presetName(r.preset)}${r.preset === 'clean' ? '' : ` · ${r.strength}%`}`, r.id]),
+      ...st.recipes.map(r => [`r:${r.id}`, r.name, recipeSub(r), r.id]),
       ...PRESETS.map(p => { const [a, b] = p.label.split(' · '); return [p.id, a, b]; })];
     $('looks').innerHTML = items.map(([id, a, b, rid]) =>
       `<button data-id="${id}" class="${id === cur ? 'on' : ''}${rid ? ' mine' : ''}" aria-pressed="${id === cur}"><b>${esc(a)}</b><small>${esc(b)}</small>${
@@ -222,6 +247,8 @@ export function setupLookEditor({ onCommit, toast }) {
 
   async function open(photo) {
     st.photo = photo; st.ver++;
+    // 취소하면 되돌릴 수 있게 편집 시작 시점 상태를 기억
+    st.snap = { blob: photo.blob, original: photo.original ?? null, look: photo.look ?? null }; st.dirty = false;
     if (!$('recipe-form').hidden) { $('recipe-form').hidden = true; $('recipe-save').hidden = false; }
     st.orig = photo.original || photo.blob;
     // v16 이전에 "AI 보정" 한 사진은 AI 추천 100% 로 취급
@@ -267,21 +294,20 @@ export function setupLookEditor({ onCommit, toast }) {
   }
   function commit() {
     clearTimeout(st.timer); st.timer = 0;
-    const photo = st.photo, look = st.look && { ...st.look, adj: { ...st.look.adj } }, orig = st.orig;
-    st.busy++;
+    const photo = st.photo, look = st.look && { ...st.look, adj: { ...st.look.adj } };
+    if (!photo) return st.chain;
+    st.busy++; st.dirty = true;
     st.chain = st.chain.then(async () => {
-      if (isIdentity(look)) { photo.blob = orig; photo.original = null; photo.look = null; }
-      else { photo.blob = await renderBlob(orig, look, photo.edit); photo.original = orig; photo.look = look; }
-      await putPhoto(photo);
+      await applyLook(photo, look);
       onCommit(photo);
     }).catch(e => { console.error(e); toast('보정을 저장하지 못했어요'); }).finally(() => { st.busy--; });
     return st.chain;
   }
 
   // ----- 내 레시피: 저장 · 적용 · 삭제 (모두 이 폰의 IndexedDB 에 영구 저장) -----
-  async function removeRecipe(id, ask = true) {
+  async function removeRecipe(id, confirmFirst = true) {
     const r = st.recipes.find(x => x.id === id); if (!r) return;
-    if (ask && !confirm(`'${r.name}' 레시피를 지울까요?\n(이미 보정한 사진은 그대로예요)`)) return;
+    if (confirmFirst && !await ask({ title: `'${r.name}' 레시피를 지울까요?`, msg: '이미 보정한 사진은 그대로예요', ok: '삭제', danger: true })) return;
     try { await deleteRecipe(id); } catch (e) { console.error(e); toast('레시피를 지우지 못했어요'); return; }
     if (st.look?.recipe === id) delete st.look.recipe;
     await loadRecipes();
@@ -290,7 +316,7 @@ export function setupLookEditor({ onCommit, toast }) {
   function applyRecipe(id) {
     const r = st.recipes.find(x => x.id === id); if (!r) return;
     const prev = st.look;
-    st.look = { preset: r.preset, strength: r.strength, adj: { ...ZERO_ADJ, ...r.adj }, recipe: r.id, ...(r.base ? { base: r.base } : {}) };
+    st.look = recipeLook(r);
     if (isIdentity(prev)) st.x = 50;
     renderChips(); syncControls(); changed();
   }
@@ -310,13 +336,13 @@ export function setupLookEditor({ onCommit, toast }) {
     if (!st.photo) return;
     if (isIdentity(st.look)) { toast('먼저 필름을 고르거나 슬라이더를 움직여 주세요'); return; }
     const l = st.look;
-    openForm(l.recipe ? '' : (l.preset === 'clean' ? '내 보정' : l.preset === 'ai' ? (st.photo.edit?.style || 'AI 추천') : PRESETS.find(p => p.id === l.preset)?.label.split(' · ')[0] || ''));
+    openForm(suggestName(l, st.photo));
   });
   const closeForm = () => { form.hidden = true; $('recipe-save').hidden = false; editing = null; nameIn.blur(); };
   $('recipe-del').addEventListener('click', async () => {
     const id = editing; if (!id) return;
     const r = st.recipes.find(x => x.id === id);
-    if (!r || !confirm(`'${r.name}' 레시피를 지울까요?\n(이미 보정한 사진은 그대로예요)`)) return;
+    if (!r || !await ask({ title: `'${r.name}' 레시피를 지울까요?`, msg: '이미 보정한 사진은 그대로예요', ok: '삭제', danger: true })) return;
     closeForm(); await removeRecipe(id, false);
   });
   $('recipe-cancel').addEventListener('click', closeForm);
@@ -333,10 +359,7 @@ export function setupLookEditor({ onCommit, toast }) {
     }
     const l = st.look;
     if (isIdentity(l)) { closeForm(); return; }
-    const recipe = { name, preset: l.preset, strength: l.strength, adj: { ...ZERO_ADJ, ...l.adj } };
-    // AI 추천은 사진마다 값이 달라서, 저장하는 순간의 값을 같이 담아 둬야 다른 사진에도 같은 색감이 나와요
-    const base = l.base || (l.preset === 'ai' ? aiBase(st.photo.edit) : null);
-    if (base) recipe.base = base;
+    const recipe = makeRecipe(name, l, st.photo);
     try {
       const id = await addRecipe(recipe);
       st.look.recipe = id;
@@ -408,8 +431,28 @@ export function setupLookEditor({ onCommit, toast }) {
   const end = () => { drag = null; };
   cmp.addEventListener('pointerup', end); cmp.addEventListener('pointercancel', end);
 
+  // 편집 취소: 아직 안 끝난 저장을 마저 끝낸 뒤 편집 시작 전 상태로 되돌리기
+  async function cancel() {
+    clearTimeout(st.timer); st.timer = 0;
+    const photo = st.photo, snap = st.snap;
+    st.ver++;
+    await st.chain.catch(() => {});
+    if (photo && snap && st.dirty) {
+      Object.assign(photo, snap);
+      await putPhoto(photo);
+      onCommit(photo);
+    }
+    st.photo = null; st.dirty = false;
+  }
+  async function done() {
+    if (st.timer) await commit(); else await st.chain.catch(() => {});
+    st.photo = null; st.dirty = false;
+  }
+
   return {
-    open,
+    open, cancel, done,
+    reloadRecipes: loadRecipes,
+    hasChanges: () => st.dirty || Boolean(st.timer),
     pending: () => Boolean(st.timer) || st.busy > 0,
     /** 저장/공유 전에: 아직 안 끝난 전체 해상도 보정이 있으면 기다리기 */
     flush: () => (st.timer ? commit() : st.chain),

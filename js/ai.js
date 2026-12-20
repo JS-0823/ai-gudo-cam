@@ -485,4 +485,4 @@ function setupSettings(toast, onSaved) {
   });
 }
 
-function anySheetOpen() { return [...document.querySelectorAll('.sheet')].some(s => !s.hidden); }
+function anySheetOpen() { return [...document.querySelectorAll('.sheet, .view')].some(s => !s.hidden); }
