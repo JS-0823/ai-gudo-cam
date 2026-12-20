@@ -38,7 +38,7 @@
       <div id="viewfinder">
         <video id="video" playsinline muted autoplay></video>
         <svg id="grid" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
-        <svg id="boxes" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <div id="move" hidden aria-hidden="true"><span id="move-icon"></span></div>
         <div id="level" hidden>
           <div id="level-ref"></div>
           <div id="level-line"></div>
@@ -46,8 +46,8 @@
         </div>
         <button id="coach" hidden>
           <span id="coach-score">--</span>
-          <span id="coach-text"></span>
-          <span class="coach-more">자세히 ›</span>
+          <span class="coach-main"><b id="coach-text"></b><small id="coach-sub"></small></span>
+          <span class="coach-more">›</span>
         </button>
         <div id="pattern-tip" hidden></div>
         <div id="flash"></div>

@@ -1,5 +1,5 @@
 // AI 구도캠 분석 서버 (Cloudflare Worker)
-//  - mode "coach" : 촬영 전 미리보기 화면 → 추천 구도, 박스 가이드, 한 줄 안내, 구도·색감 조언
+//  - mode "coach" : 촬영 전 미리보기 화면 → 움직일 방향 하나(큰 화살표), 쉬운 한 줄 안내, 추천 구도, 색감 한 줄
 //  - mode "review": 찍은 사진 → 점수, 감지된 구도, 좋은 점 / 개선점
 // Anthropic API 키(ANTHROPIC_API_KEY)는 Worker Secret 에만 있고, 앱(브라우저)에는 절대 내려가지 않아요.
 import Anthropic from '@anthropic-ai/sdk';
@@ -15,35 +15,18 @@ const PATTERNS = {
 const PATTERN_ENUM = Object.keys(PATTERNS);
 const PATTERN_LIST = Object.entries(PATTERNS).map(([id, name]) => `${id}=${name}`).join(', ');
 
-const BOX = {
-  type: 'object', additionalProperties: false, required: ['x', 'y', 'w', 'h'],
-  properties: { x: { type: 'integer' }, y: { type: 'integer' }, w: { type: 'integer' }, h: { type: 'integer' } },
-};
-
+// 촬영 화면 코치: 빨리 오도록 짧은 답만 받아요 (앱이 move 를 큰 화살표로 보여줌)
+const MOVES = ['ok', 'left', 'right', 'up', 'down', 'closer', 'back', 'lower', 'higher'];
 const COACH_SCHEMA = {
   type: 'object', additionalProperties: false,
-  required: ['scene', 'pattern', 'pattern_reason', 'score', 'guide', 'summary', 'composition', 'color', 'tips', 'subjects'],
+  required: ['move', 'say', 'pattern', 'score', 'why', 'color'],
   properties: {
-    scene: { type: 'string', description: '장면을 짧게 (예: 해변 풍경, 카페 창가 인물)' },
+    move: { type: 'string', enum: MOVES, description: '지금 가장 먼저 할 움직임 하나. ok=이대로 찍으면 됨, left/right/up/down=폰(화면)을 그 방향으로 돌리거나 옮기기, closer=다가가기, back=물러나기, lower=낮게 앉아서, higher=높이 들고' },
+    say: { type: 'string', description: '그 움직임을 아주 쉬운 말로, 15자 이내 (예: 폰을 왼쪽으로 조금, 한 걸음 다가가요, 지금 찍으세요!)' },
     pattern: { type: 'string', enum: PATTERN_ENUM, description: '이 장면에 가장 어울리는 구도' },
-    pattern_reason: { type: 'string', description: '그 구도를 추천하는 이유와 맞추는 방법, 1-2문장' },
     score: { type: 'integer', description: '지금 화면 그대로 찍었을 때의 점수 0-100' },
-    guide: { type: 'string', description: '지금 가장 먼저 할 행동 한 줄, 25자 이내 (예: 폰을 왼쪽으로 조금 돌리세요)' },
-    summary: { type: 'string', description: '한 줄 총평' },
-    composition: { type: 'string', description: '구도 평가와 개선 방법, 2-3문장' },
-    color: { type: 'string', description: '색감·노출·빛 평가와 개선 방법, 2-3문장' },
-    tips: { type: 'array', items: { type: 'string' }, description: '지금 바로 할 수 있는 구체적 행동 3개' },
-    subjects: {
-      type: 'array', description: '주요 피사체 최대 3개 (중요한 순서). 뚜렷한 피사체가 없으면 빈 배열',
-      items: {
-        type: 'object', additionalProperties: false, required: ['label', 'box', 'target'],
-        properties: {
-          label: { type: 'string', description: '피사체 이름, 6자 이내 (예: 사람, 커피잔, 등대)' },
-          box: { ...BOX, description: '지금 피사체가 있는 영역 (픽셀, 왼쪽 위 기준 x,y 와 너비 w, 높이 h)' },
-          target: { ...BOX, description: '추천 구도에 맞추려면 피사체가 화면에서 있어야 할 영역 (픽셀, 같은 기준)' },
-        },
-      },
-    },
+    why: { type: 'string', description: '왜 그렇게 움직이면 좋은지 한 문장, 40자 이내' },
+    color: { type: 'string', description: '색감·밝기 조언 한 문장, 40자 이내 (괜찮으면 "색감 좋아요")' },
   },
 };
 
@@ -62,13 +45,9 @@ const COMMON = `당신은 스마트폰 사진 촬영을 코치하는 전문 사�
 구도는 다음 목록에서만 고르세요: ${PATTERN_LIST}.`;
 
 const coachPrompt = (w, h) => `${COMMON}
-이미지는 사용자가 아이폰 카메라로 지금 보고 있는 미리보기 화면(${w}x${h} 픽셀)이며, 아직 촬영 전입니다.
-- 장면에 가장 어울리는 구도 하나를 고르고, 지금 화면을 그 구도에 맞추려면 무엇을 바꿔야 하는지 알려주세요.
-- 행동은 "폰을 왼쪽으로 조금", "한 걸음 다가가서", "무릎을 굽혀 낮게"처럼 몸과 폰의 움직임으로 설명하세요.
-- subjects 의 box 와 target 은 이 ${w}x${h} 이미지 기준의 픽셀 좌표(정수)로 주세요. target 은 사용자가 조언대로 움직였을 때
-  그 피사체가 놓일 자리이며, 추천 구도의 선·교차점·영역에 맞춰야 합니다. 이미 잘 맞으면 box 와 거의 같게 두세요.
-- 색감은 노출, 빛의 방향(역광·순광·측광), 색온도, 채도를 보고, 아이폰에서 할 수 있는 방법
-  (화면을 길게 눌러 초점·노출 고정 후 밝기 조절, 위치 바꾸기, 촬영 후 편집)으로 제안하세요.`;
+이미지는 사용자가 아이폰 카메라로 지금 보고 있는 미리보기 화면(${w}x${h})이며, 아직 촬영 전입니다.
+사진을 잘 모르는 사람도 바로 따라 할 수 있게, 가장 효과가 큰 움직임 딱 하나만 골라 주세요.
+이미 충분히 좋으면 move 를 ok 로 하세요. 모든 글은 짧게.`;
 
 const reviewPrompt = (w, h) => `${COMMON}
 이미지는 사용자가 아이폰으로 방금 찍은 사진(${w}x${h})입니다. 포트폴리오에 넣기 전에 평가해 주세요.
@@ -119,7 +98,7 @@ export default {
       // Claude Haiku 5.5: 빠르고 저렴 (1회 약 1원). 이 모델은 거절 시 자동 대체 모델(fallbacks)이 없어서 아래에서 refusal 을 직접 처리.
       res = await client.messages.create({
         model: 'claude-haiku-5-5',
-        max_tokens: 16000,
+        max_tokens: mode === 'review' ? 8000 : 2000,
         output_config: {
           // 촬영 화면 코치는 빨리(low), 찍은 사진 평가는 조금 더 꼼꼼히(medium)
           effort: mode === 'review' ? 'medium' : 'low',
@@ -155,7 +134,6 @@ export default {
     } catch {
       return json({ error: 'AI 답변을 읽지 못했어요. 다시 시도해 주세요.' }, 502);
     }
-    if (mode === 'coach') result.subjects = normalizeSubjects(result.subjects, w, h);
     return json({ result, usage: { cost_usd: costUsd(res.usage) } });
   },
 };
@@ -165,19 +143,6 @@ export default {
 function costUsd(u = {}) {
   const input = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) * 1.25 + (u.cache_read_input_tokens || 0) * 0.1;
   return Number(((input * 0.10 + (u.output_tokens || 0) * 0.50) / 1e6).toFixed(6));
-}
-
-// 픽셀 박스 → 0~1 비율 (앱 화면 크기와 무관하게 그리도록)
-function normalizeSubjects(subjects, w, h) {
-  const clamp = v => Math.min(1, Math.max(0, v));
-  const norm = b => {
-    const x = clamp(b.x / w), y = clamp(b.y / h);
-    return { x, y, w: Math.min(1 - x, clamp(b.w / w)), h: Math.min(1 - y, clamp(b.h / h)) };
-  };
-  return (Array.isArray(subjects) ? subjects : [])
-    .filter(s => s?.box && s?.target && s.box.w > 0 && s.box.h > 0)
-    .slice(0, 3)
-    .map(s => ({ label: String(s.label || '').slice(0, 12), box: norm(s.box), target: norm(s.target) }));
 }
 
 // 비밀번호 비교 (길이·내용으로 시간 차이가 덜 나게)

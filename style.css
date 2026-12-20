@@ -53,7 +53,7 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 #stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
 #viewfinder { position: relative; overflow: hidden; background: #000; border-radius: 4px; }
 #video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-#grid, #boxes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+#grid { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
 #grid *, .mini * { fill: none; stroke: rgba(220, 255, 240, .5); stroke-width: 1.2px; vector-effect: non-scaling-stroke; }
 #grid .thin, .mini .thin { stroke-opacity: .7; stroke-dasharray: 4 4; }
 #grid .faint, .mini .faint { stroke: rgba(220, 255, 240, .22); }
@@ -62,14 +62,6 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 #grid .pt, .mini .pt { fill: rgba(220, 255, 240, .85); stroke: none; }
 #grid ellipse:not(.pt) { stroke: var(--mint); stroke-opacity: .8; }
 
-#boxes { transition: opacity .6s; }
-#boxes.fade { opacity: 0; }
-#boxes .cur { fill: none; stroke: #fff; stroke-width: 1.5px; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
-#boxes .tgt { fill: rgba(79, 240, 192, .12); stroke: var(--mint); stroke-width: 2.5px; vector-effect: non-scaling-stroke; }
-#boxes .tgt.ok { fill: rgba(79, 240, 192, .25); }
-#boxes .arrow { stroke: var(--mint); stroke-width: 2.5px; vector-effect: non-scaling-stroke; }
-#boxes .ahead { fill: var(--mint); }
-#boxes .lbl { fill: var(--mint); font-size: 3.2px; font-weight: 700; paint-order: stroke; stroke: rgba(0,0,0,.7); stroke-width: .6px; }
 
 #level { position: absolute; left: 50%; top: 50%; width: 46%; height: 0; transform: translate(-50%, -50%); pointer-events: none; }
 #level-ref { position: absolute; left: -14px; right: -14px; top: -1px; height: 2px;
@@ -87,8 +79,22 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
   -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
 #coach-score { flex: none; min-width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center;
   background: var(--mint); color: #04130d; font-size: 18px; font-weight: 800; }
-#coach-text { flex: 1; font-size: 14.5px; font-weight: 600; line-height: 1.4; }
-.coach-more { flex: none; font-size: 12px; color: var(--mint); font-weight: 700; }
+.coach-main { flex: 1; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+#coach-text { font-size: 19px; font-weight: 800; line-height: 1.3; }
+#coach-sub { font-size: 13px; color: var(--muted); line-height: 1.4; }
+#coach-sub:empty { display: none; }
+#coach.ok #coach-text { color: var(--mint); }
+/* 화면 가운데 큰 방향 화살표 */
+#move { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+#move-icon { width: 120px; height: 120px; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(7, 17, 13, .45); border: 3px solid var(--mint); color: var(--mint);
+  font-size: 64px; font-weight: 800; line-height: 1; text-shadow: 0 2px 8px rgba(0,0,0,.5);
+  animation: nudge 1.1s ease-in-out infinite; }
+#move.ok #move-icon { background: var(--mint); color: #04130d; animation: pop .4s ease-out; }
+#move.fade { opacity: 0; transition: opacity .6s; }
+@keyframes nudge { 0%,100% { transform: translate(0,0); } 50% { transform: translate(var(--dx,0), var(--dy,0)); } }
+@keyframes pop { from { transform: scale(.6); } to { transform: scale(1); } }
+.coach-more { flex: none; font-size: 22px; color: var(--mint); font-weight: 700; }
 #coach.loading #coach-score { background: var(--surface-2); color: var(--muted); animation: pulse 1s ease-in-out infinite; }
 #coach.loading .coach-more, #coach.error .coach-more { display: none; }
 #coach.error #coach-score { background: var(--danger); }

@@ -3,8 +3,15 @@ import { byId } from './patterns.js';
 
 const DEFAULT_URL = 'https://ai-gudo-cam.sinjisub99.workers.dev';
 const LIVE_MAX_MS = 3 * 60 * 1000;   // LIVE 코칭 자동 종료 (사용료 보호)
-const LIVE_GAP_MS = 2500;            // 응답 후 다음 분석까지 쉬는 시간
-const BOX_TTL_MS = 15000;            // 한 번 분석한 박스 가이드 표시 시간
+const LIVE_GAP_MS = 1200;            // 응답 후 다음 분석까지 쉬는 시간
+const MOVE_TTL_MS = 8000;            // 화살표 표시 시간 (1회 분석)
+const COACH_SIDE = 640;              // 코치용 사진 크기 (작을수록 빨라요)
+
+// AI 가 고른 움직임 → 큰 화살표 (dx/dy 는 화살표가 살짝 움직이는 방향)
+const MOVE_ICON = {
+  ok: ['✓', 0, 0], left: ['←', -10, 0], right: ['→', 10, 0], up: ['↑', 0, -10], down: ['↓', 0, 10],
+  closer: ['＋', 0, 0], back: ['－', 0, 0], lower: ['⤓', 0, 10], higher: ['⤒', 0, -10],
+};
 
 const $ = id => document.getElementById(id);
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -97,8 +104,8 @@ export async function reviewPhoto(blob) {
  * @param onPattern (patternId) => void  AI 가 추천한 구도로 오버레이 변경
  */
 export function setupAI({ video, toast, onPattern }) {
-  const btn = $('ai-btn'), liveBtn = $('live-btn'), coach = $('coach'), boxes = $('boxes');
-  let busy = false, live = false, liveStart = 0, liveTimer = null, ctrl = null, boxTimer = null, last = null;
+  const btn = $('ai-btn'), liveBtn = $('live-btn'), coach = $('coach'), move = $('move');
+  let busy = false, live = false, liveStart = 0, liveTimer = null, ctrl = null, moveTimer = null, last = null;
 
   notify = toast;
   checkCredit();
@@ -145,20 +152,20 @@ export function setupAI({ video, toast, onPattern }) {
   async function analyzeOnce() {
     if (busy || !video.videoWidth) return;
     busy = true; btn.classList.add('busy');
-    showCoach(last ? last.score : '…', live ? 'LIVE 코칭 중… 화면을 보고 있어요' : 'AI가 화면을 보고 있어요…', true);
+    if (!live || !last) showCoach('…', '보는 중…', '', true);
     ctrl = new AbortController();
-    const timeout = setTimeout(() => ctrl.abort(), 60_000);
+    const timeout = setTimeout(() => ctrl.abort(), 30_000);
     try {
-      const frame = toFrame(video, video.videoWidth, video.videoHeight);
+      const frame = toFrame(video, video.videoWidth, video.videoHeight, COACH_SIDE);
       const r = await callWorker('coach', frame, ctrl.signal);
       last = { ...r, thumb: frame.dataUrl, at: Date.now() };
       onPattern(r.pattern, true);
-      showCoach(r.score, r.guide);
-      drawBoxes(r.subjects || []);
+      showCoach(r.score, r.say, r.color, false, false, r.move === 'ok');
+      showMove(r.move);
     } catch (e) {
-      if (e.name === 'AbortError') { if (live) showCoach('--', '응답이 늦어요. 다시 시도할게요'); else hideCoach(); }
+      if (e.name === 'AbortError') { if (live) showCoach('--', '응답이 늦어요. 다시 볼게요'); else showCoach('!', '응답이 늦어요. 다시 눌러 주세요', '', false, true); }
       else {
-        showCoach('!', e.message, false, true);
+        showCoach('!', e.message, '', false, true); move.hidden = true;
         if (e.code === 'no_token' || e.code === 'bad_token') { stopLive(); openSettings(); }
         else if (live) stopLive('오류로 LIVE 코칭을 멈췄어요');
       }
@@ -201,36 +208,33 @@ export function setupAI({ video, toast, onPattern }) {
   liveBtn.addEventListener('click', () => (live ? stopLive('LIVE 코칭을 껐어요') : startLive()));
   document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') stopLive(); });
 
-  // ----- 화면 위 코치 배너 / 박스 가이드 -----
-  function showCoach(score, text, loading = false, error = false) {
+  // ----- 화면 위 코치 배너 / 큰 화살표 -----
+  function showCoach(score, text, sub = '', loading = false, error = false, ok = false) {
     $('coach-score').textContent = score;
     $('coach-text').textContent = text;
+    $('coach-sub').textContent = sub;
     coach.classList.toggle('loading', loading);
     coach.classList.toggle('error', error);
+    coach.classList.toggle('ok', ok);
     coach.hidden = false;
   }
-  function hideCoach() { coach.hidden = true; }
+  function hideCoach() { coach.hidden = true; move.hidden = true; }
   coach.addEventListener('click', () => {
-    if (!last || coach.classList.contains('error')) { hideCoach(); return; }
+    if (!last || coach.classList.contains('error') || coach.classList.contains('loading')) { hideCoach(); return; }
     renderDetail(last);
     $('ai-sheet').hidden = false;
   });
 
-  function drawBoxes(subjects) {
-    clearTimeout(boxTimer);
-    const pct = v => (Math.max(0, Math.min(1, v)) * 100).toFixed(2);
-    boxes.innerHTML = subjects.slice(0, 3).map((s, i) => {
-      const b = s.box, t = s.target;
-      const bc = [b.x + b.w / 2, b.y + b.h / 2], tc = [t.x + t.w / 2, t.y + t.h / 2];
-      const far = Math.hypot(bc[0] - tc[0], (bc[1] - tc[1]) * 1.3) > 0.04;
-      return `
-        <rect x="${pct(b.x)}" y="${pct(b.y)}" width="${pct(b.w)}" height="${pct(b.h)}" class="cur"/>
-        <rect x="${pct(t.x)}" y="${pct(t.y)}" width="${pct(t.w)}" height="${pct(t.h)}" class="tgt${far ? '' : ' ok'}"/>
-        ${far ? `<line x1="${pct(bc[0])}" y1="${pct(bc[1])}" x2="${pct(tc[0])}" y2="${pct(tc[1])}" class="arrow" marker-end="url(#ah)"/>` : ''}
-        <text x="${pct(t.x)}" y="${pct(Math.max(0.03, t.y - 0.008))}" class="lbl">${i + 1}. ${esc(s.label)}</text>`;
-    }).join('') + `<defs><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ahead"/></marker></defs>`;
-    boxes.classList.remove('fade');
-    if (!live) boxTimer = setTimeout(() => boxes.classList.add('fade'), BOX_TTL_MS);
+  function showMove(m) {
+    clearTimeout(moveTimer);
+    const [icon, dx, dy] = MOVE_ICON[m] || MOVE_ICON.ok;
+    $('move-icon').textContent = icon;
+    move.style.setProperty('--dx', dx + 'px');
+    move.style.setProperty('--dy', dy + 'px');
+    move.classList.toggle('ok', m === 'ok');
+    move.classList.remove('fade');
+    move.hidden = false;
+    if (!live) moveTimer = setTimeout(() => move.classList.add('fade'), MOVE_TTL_MS);
   }
 
   function renderDetail(r) {
@@ -240,15 +244,13 @@ export function setupAI({ video, toast, onPattern }) {
         <img src="${r.thumb}" alt="분석한 화면" />
         <div>
           <div class="ai-score">${esc(r.score)}<small>점</small></div>
-          <div class="ai-scene">${esc(r.scene)}</div>
+          <div class="ai-scene">추천 구도 · ${esc(p.name)}</div>
         </div>
       </div>
-      <div class="ai-summary">${esc(r.summary)}</div>
-      <section class="ai-sec"><h3>🧭 추천 구도 · ${esc(p.name)}</h3><p>${esc(r.pattern_reason)}</p></section>
-      <section class="ai-sec"><h3>📐 구도</h3><p>${esc(r.composition)}</p></section>
-      <section class="ai-sec"><h3>🎨 색감·빛</h3><p>${esc(r.color)}</p></section>
-      <section class="ai-sec"><h3>✅ 지금 해보세요</h3><ol>${(r.tips || []).map(t => `<li>${esc(t)}</li>`).join('')}</ol></section>
-      <p class="note">화면의 <b class="mint">민트 박스</b>가 주인공이 가야 할 자리, 흰 점선이 지금 위치예요.</p>`;
+      <div class="ai-summary">${esc(r.say)}</div>
+      <section class="ai-sec"><h3>💡 이유</h3><p>${esc(r.why)}</p></section>
+      <section class="ai-sec"><h3>🎨 색감·밝기</h3><p>${esc(r.color)}</p></section>
+      <p class="note">가운데 큰 화살표 방향으로 폰을 움직이면 돼요. ✓ 가 나오면 바로 찍으세요!</p>`;
   }
 
   return { stopLive };

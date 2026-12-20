@@ -77,7 +77,7 @@ function setPattern(id, fromAI = false) {
   $('pattern-name').textContent = p.name;
   $('pattern-ai').hidden = !fromAI;
   document.querySelectorAll('.cat-card').forEach(c => c.classList.toggle('active', c.dataset.id === p.id));
-  if (p.tip) showTip(`${p.name} · ${p.tip}`);
+  if (p.tip && !fromAI) showTip(`${p.name} · ${p.tip}`);   // AI 코치 중엔 화살표만 보이게
 }
 
 let tipTimer;
