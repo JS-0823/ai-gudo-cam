@@ -473,7 +473,7 @@ const ai = setupAI({
 });
 
 // 앱 버전 (⚙︎ 설정 아래에 보여요 — 아이폰에 새 버전이 들어왔는지 확인용)
-const APP_VERSION = 'v22';
+const APP_VERSION = 'v23';
 $('app-version').textContent = `앱 버전 ${APP_VERSION}`;
 
 // 서비스 워커: 새 버전이 설치되면 자동으로 한 번 새로고침해서 바로 반영
