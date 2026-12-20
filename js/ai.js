@@ -1,10 +1,14 @@
 // AI 코치 / 사진 평가 — Cloudflare Worker 를 통해 Claude 호출 (API 키는 Worker 에만 있음)
 import { byId } from './patterns.js';
+import { Tracker } from './track.js';
 
 const DEFAULT_URL = 'https://ai-gudo-cam.sinjisub99.workers.dev';
 const LIVE_MAX_MS = 3 * 60 * 1000;   // LIVE 코칭 자동 종료 (사용료 보호)
 const LIVE_GAP_MS = 1200;            // 응답 후 다음 분석까지 쉬는 시간
-const MOVE_TTL_MS = 8000;            // 화살표 표시 시간 (1회 분석)
+const MOVE_TTL_MS = 8000;            // 화살표 표시 시간 (1회 분석, 주인공 없을 때)
+const AIM_MAX_MS = 45000;            // 주인공 따라가기 최대 시간
+const AIM_OK = 0.07;                 // 목표까지 이만큼(화면 너비 비율) 가까우면 OK
+const PHONE_SAY = { left: '폰을 왼쪽으로', right: '폰을 오른쪽으로', up: '폰을 위로', down: '폰을 아래로' };
 const COACH_SIDE = 640;              // 코치용 사진 크기 (작을수록 빨라요)
 
 // AI 가 고른 움직임 → 큰 화살표 (dx/dy 는 화살표가 살짝 움직이는 방향)
@@ -82,7 +86,7 @@ export function toFrame(source, sw, sh, maxSide = 1280) {
   c.width = Math.round(sw * k); c.height = Math.round(sh * k);
   c.getContext('2d').drawImage(source, 0, 0, c.width, c.height);
   const dataUrl = c.toDataURL('image/jpeg', 0.82);
-  return { dataUrl, base64: dataUrl.slice(dataUrl.indexOf(',') + 1), width: c.width, height: c.height };
+  return { canvas: c, dataUrl, base64: dataUrl.slice(dataUrl.indexOf(',') + 1), width: c.width, height: c.height };
 }
 
 /** 촬영한 사진 AI 평가 */
@@ -106,6 +110,8 @@ export async function reviewPhoto(blob) {
 export function setupAI({ video, toast, onPattern }) {
   const btn = $('ai-btn'), liveBtn = $('live-btn'), coach = $('coach'), move = $('move');
   let busy = false, live = false, liveStart = 0, liveTimer = null, ctrl = null, moveTimer = null, last = null;
+  const tracker = new Tracker(), aim = $('aim');
+  let aimRaf = 0, aimTarget = null, aimStart = 0, lostSince = 0;
 
   notify = toast;
   checkCredit();
@@ -160,12 +166,18 @@ export function setupAI({ video, toast, onPattern }) {
       const r = await callWorker('coach', frame, ctrl.signal);
       last = { ...r, thumb: frame.dataUrl, at: Date.now() };
       onPattern(r.pattern, true);
-      showCoach(r.score, r.say, r.color, false, false, r.move === 'ok');
-      showMove(r.move);
+      const positional = ['left', 'right', 'up', 'down', 'ok'].includes(r.move);
+      if (r.has_subject && positional && tracker.start(frame.canvas, frame.width, frame.height, r.subject.x, r.subject.y)) {
+        startAim(r);                         // 주인공을 따라가며 목표 지점까지 안내
+      } else {
+        stopAim();
+        showCoach(r.score, r.say, r.color, false, false, r.move === 'ok');
+        showMove(r.move);
+      }
     } catch (e) {
       if (e.name === 'AbortError') { if (live) showCoach('--', '응답이 늦어요. 다시 볼게요'); else showCoach('!', '응답이 늦어요. 다시 눌러 주세요', '', false, true); }
       else {
-        showCoach('!', e.message, '', false, true); move.hidden = true;
+        showCoach('!', e.message, '', false, true); move.hidden = true; stopAim();
         if (e.code === 'no_token' || e.code === 'bad_token') { stopLive(); openSettings(); }
         else if (live) stopLive('오류로 LIVE 코칭을 멈췄어요');
       }
@@ -218,15 +230,17 @@ export function setupAI({ video, toast, onPattern }) {
     coach.classList.toggle('ok', ok);
     coach.hidden = false;
   }
-  function hideCoach() { coach.hidden = true; move.hidden = true; }
+  function hideCoach() { coach.hidden = true; move.hidden = true; stopAim(); }
   coach.addEventListener('click', () => {
     if (!last || coach.classList.contains('error') || coach.classList.contains('loading')) { hideCoach(); return; }
     renderDetail(last);
     $('ai-sheet').hidden = false;
   });
 
-  function showMove(m) {
+  function showMove(m, keep = false) {
     clearTimeout(moveTimer);
+    if (keep && !move.hidden && move.dataset.m === m) return;   // 같은 화살표면 애니메이션 유지
+    move.dataset.m = m;
     const [icon, dx, dy] = MOVE_ICON[m] || MOVE_ICON.ok;
     $('move-icon').textContent = icon;
     move.style.setProperty('--dx', dx + 'px');
@@ -234,7 +248,60 @@ export function setupAI({ video, toast, onPattern }) {
     move.classList.toggle('ok', m === 'ok');
     move.classList.remove('fade');
     move.hidden = false;
-    if (!live) moveTimer = setTimeout(() => move.classList.add('fade'), MOVE_TTL_MS);
+    if (!live && !keep) moveTimer = setTimeout(() => move.classList.add('fade'), MOVE_TTL_MS);
+  }
+
+  // ----- 주인공 따라가기: 흰 점(지금) → 민트 원(목표) -----
+  function startAim(r) {
+    stopAim();
+    aimTarget = r; aimStart = Date.now(); lostSince = 0;
+    const ring = $('aim-ring');
+    ring.style.left = `${r.target.x * 100}%`; ring.style.top = `${r.target.y * 100}%`;
+    $('aim-label').textContent = r.subject.label || '주인공';
+    aim.hidden = false; aim.classList.remove('ok');
+    let lastT = 0;
+    const tick = t => {
+      aimRaf = requestAnimationFrame(tick);
+      if (t - lastT < 66) return;            // 초당 약 15번
+      lastT = t;
+      if (Date.now() - aimStart > AIM_MAX_MS) { stopAim(); move.hidden = true; return; }
+      updateAim(tracker.find(video));
+    };
+    aimRaf = requestAnimationFrame(tick);
+  }
+  function stopAim() {
+    cancelAnimationFrame(aimRaf); aimRaf = 0; aimTarget = null;
+    if (aim) aim.hidden = true;
+  }
+  function updateAim(pos) {
+    const r = aimTarget, dot = $('aim-dot'), line = $('aim-line');
+    if (!pos) {
+      lostSince ||= Date.now();
+      if (Date.now() - lostSince > 1200) {
+        dot.hidden = true; line.style.display = 'none'; move.hidden = true;
+        showCoach(r.score, `${r.subject.label || '주인공'}을(를) 놓쳤어요`, 'AI 코치를 다시 눌러 주세요');
+      }
+      return;
+    }
+    lostSince = 0;
+    dot.hidden = false; line.style.display = '';
+    dot.style.left = `${pos.x * 100}%`; dot.style.top = `${pos.y * 100}%`;
+    line.setAttribute('x1', pos.x * 100); line.setAttribute('y1', pos.y * 100);
+    line.setAttribute('x2', r.target.x * 100); line.setAttribute('y2', r.target.y * 100);
+    const k = aim.clientHeight / Math.max(1, aim.clientWidth);   // 세로 거리를 가로 기준으로
+    const dx = r.target.x - pos.x, dy = (r.target.y - pos.y) * k, dist = Math.hypot(dx, dy);
+    const ok = dist < AIM_OK;
+    aim.classList.toggle('ok', ok);
+    if (ok) {
+      showCoach(r.score, '✓ 여기서 찍으세요!', r.color, false, false, true);
+      showMove('ok');
+      return;
+    }
+    // 주인공이 화면에서 오른쪽으로 가야 하면 → 폰은 왼쪽으로
+    const dir = Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 'left' : 'right') : (dy > 0 ? 'up' : 'down');
+    const amount = dist > 0.25 ? '많이' : dist > 0.13 ? '조금 더' : '살짝만';
+    showCoach(r.score, `${PHONE_SAY[dir]} ${amount}`, '흰 점이 민트 원 안에 들어가면 돼요');
+    showMove(dir, true);
   }
 
   function renderDetail(r) {
@@ -250,7 +317,7 @@ export function setupAI({ video, toast, onPattern }) {
       <div class="ai-summary">${esc(r.say)}</div>
       <section class="ai-sec"><h3>💡 이유</h3><p>${esc(r.why)}</p></section>
       <section class="ai-sec"><h3>🎨 색감·밝기</h3><p>${esc(r.color)}</p></section>
-      <p class="note">가운데 큰 화살표 방향으로 폰을 움직이면 돼요. ✓ 가 나오면 바로 찍으세요!</p>`;
+      <p class="note">화살표 방향으로 폰을 움직여 <b>흰 점(주인공)</b>을 <b class="mint">민트 원</b> 안에 넣으세요. ✓ 가 나오면 바로 찍으면 돼요!</p>`;
   }
 
   return { stopLive };

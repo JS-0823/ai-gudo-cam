@@ -19,8 +19,19 @@ const PATTERN_LIST = Object.entries(PATTERNS).map(([id, name]) => `${id}=${name}
 const MOVES = ['ok', 'left', 'right', 'up', 'down', 'closer', 'back', 'lower', 'higher'];
 const COACH_SCHEMA = {
   type: 'object', additionalProperties: false,
-  required: ['move', 'say', 'pattern', 'score', 'why', 'color'],
+  required: ['move', 'say', 'pattern', 'score', 'why', 'color', 'has_subject', 'subject', 'target'],
   properties: {
+    has_subject: { type: 'boolean', description: '위치를 옮겨야 할 뚜렷한 주인공(사람, 사물, 건물, 해 등)이 있으면 true' },
+    subject: {
+      type: 'object', additionalProperties: false, required: ['label', 'x', 'y'],
+      description: '주인공의 지금 중심 위치 (이미지 픽셀, 왼쪽 위 0,0). 없으면 화면 중앙',
+      properties: { label: { type: 'string', description: '6자 이내 (예: 사람, 등대)' }, x: { type: 'integer' }, y: { type: 'integer' } },
+    },
+    target: {
+      type: 'object', additionalProperties: false, required: ['x', 'y'],
+      description: '추천 구도에 맞추려면 주인공 중심이 화면에서 있어야 할 위치 (이미지 픽셀). 삼분할이면 교차점 등. 이미 좋으면 subject 와 같게',
+      properties: { x: { type: 'integer' }, y: { type: 'integer' } },
+    },
     move: { type: 'string', enum: MOVES, description: '지금 가장 먼저 할 움직임 하나. ok=이대로 찍으면 됨, left/right/up/down=폰(화면)을 그 방향으로 돌리거나 옮기기, closer=다가가기, back=물러나기, lower=낮게 앉아서, higher=높이 들고' },
     say: { type: 'string', description: '그 움직임을 아주 쉬운 말로, 15자 이내 (예: 폰을 왼쪽으로 조금, 한 걸음 다가가요, 지금 찍으세요!)' },
     pattern: { type: 'string', enum: PATTERN_ENUM, description: '이 장면에 가장 어울리는 구도' },
@@ -47,6 +58,8 @@ const COMMON = `당신은 스마트폰 사진 촬영을 코치하는 전문 사�
 const coachPrompt = (w, h) => `${COMMON}
 이미지는 사용자가 아이폰 카메라로 지금 보고 있는 미리보기 화면(${w}x${h})이며, 아직 촬영 전입니다.
 사진을 잘 모르는 사람도 바로 따라 할 수 있게, 가장 효과가 큰 움직임 딱 하나만 골라 주세요.
+주인공이 있으면 subject(지금 중심)와 target(구도상 가야 할 중심)을 정확한 픽셀로 주세요. 앱이 주인공을 따라가며 목표 지점까지 안내해요.
+폰 방향 주의: 폰을 왼쪽으로 돌리면 화면 속 주인공은 오른쪽으로 움직여요.
 이미 충분히 좋으면 move 를 ok 로 하세요. 모든 글은 짧게.`;
 
 const reviewPrompt = (w, h) => `${COMMON}
@@ -134,6 +147,7 @@ export default {
     } catch {
       return json({ error: 'AI 답변을 읽지 못했어요. 다시 시도해 주세요.' }, 502);
     }
+    if (mode === 'coach') normalizePoints(result, w, h);
     return json({ result, usage: { cost_usd: costUsd(res.usage) } });
   },
 };
@@ -143,6 +157,15 @@ export default {
 function costUsd(u = {}) {
   const input = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) * 1.25 + (u.cache_read_input_tokens || 0) * 0.1;
   return Number(((input * 0.10 + (u.output_tokens || 0) * 0.50) / 1e6).toFixed(6));
+}
+
+// 픽셀 좌표 → 0~1 비율 (앱 화면 크기와 무관하게)
+function normalizePoints(r, w, h) {
+  const c = v => Math.min(1, Math.max(0, Number(v) || 0));
+  const s = r.subject || {}, t = r.target || {};
+  r.subject = { label: String(s.label || '').slice(0, 12), x: c(s.x / w), y: c(s.y / h) };
+  r.target = { x: c(t.x / w), y: c(t.y / h) };
+  r.has_subject = Boolean(r.has_subject);
 }
 
 // 비밀번호 비교 (길이·내용으로 시간 차이가 덜 나게)

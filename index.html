@@ -39,6 +39,11 @@
       <div id="viewfinder">
         <video id="video" playsinline muted autoplay></video>
         <svg id="grid" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <div id="aim" hidden aria-hidden="true">
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none"><line id="aim-line" /></svg>
+          <div id="aim-ring"></div>
+          <div id="aim-dot" hidden><span id="aim-label"></span></div>
+        </div>
         <div id="move" hidden aria-hidden="true"><span id="move-icon"></span></div>
         <div id="level" hidden>
           <div id="level-ref"></div>
