@@ -404,9 +404,11 @@ export function setupAI({ video, toast, onPattern, zoomTo, getZoom, suggestWide,
         </div>
       </div>
       ${r.distraction_note ? `<p class="warn">⚠ ${esc(r.distraction_note)}</p>` : ''}
-      <div class="bars">${BREAKDOWN.map(([k, n]) => { const it = r.breakdown?.[k] || { s: 0, why: '' }; return `
+      <div class="bars">${r.appeal ? `
+        <div class="bar appeal"><span class="bar-name">주제</span><span class="bar-track"><i style="width:${r.appeal.s * 5}%"></i></span><b>${r.appeal.s}</b><small>${esc(r.appeal.why)}</small></div>` : ''}${BREAKDOWN.map(([k, n]) => { const it = r.breakdown?.[k] || { s: 0, why: '' }; return `
         <div class="bar"><span class="bar-name">${n}</span><span class="bar-track"><i style="width:${it.s * 5}%"></i></span><b>${it.s}</b><small>${esc(it.why)}</small></div>`; }).join('')}
       </div>
+      ${r.appeal && r.tech != null ? `<p class="note">총점 = 기술 ${r.tech}점 × 주제 가중치 ${(0.4 + 0.6 * r.appeal.s / 20).toFixed(2)} — 찍을 만한 주인공이 있어야 점수가 올라가요.</p>` : ''}
       <dl class="ai-list">
         <div><dt>구도</dt><dd><b>${esc(p.name)}</b> ${esc(r.pattern_reason)}</dd></div>
         <div><dt>배치</dt><dd>${r.has_subject ? `흰 점으로 표시한 ${esc(obj(r.subject.label))} 민트 원으로 옮겨요.` : '뚜렷한 주인공이 없는 장면이에요.'}</dd></div>
@@ -434,7 +436,10 @@ export function setupAI({ video, toast, onPattern, zoomTo, getZoom, suggestWide,
       place = Math.round(20 * pl);
       match = Math.round(100 * (lvKnown ? pl * 0.85 + lv / 20 * 0.15 : pl));
     }
-    const score = Math.max(0, Math.min(100, r.score - r.breakdown.placement.s - r.breakdown.level.s + place + lv));
+    // 배치·수평만 지금 실측으로 바꾸고, 주제 매력 가중치는 그대로 (주제가 별로면 잘 맞춰도 점수가 크게 안 올라요)
+    const tech = BREAKDOWN.reduce((a, [k]) => a + (r.breakdown[k]?.s || 0), 0) - r.breakdown.placement.s - r.breakdown.level.s + place + lv;
+    const ap = r.appeal?.s ?? 20;     // 예전 서버 응답(주제 점수 없음)은 가중치 1
+    const score = Math.max(0, Math.min(100, Math.round(tech * (0.4 + 0.6 * ap / 20))));
     return { match, score };
   }
 

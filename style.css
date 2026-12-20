@@ -302,6 +302,8 @@ button:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
 .bar-name { font-size: 13px; color: var(--muted); font-weight: 600; }
 .bar-track { height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
 .bar-track i { display: block; height: 100%; border-radius: 3px; background: var(--text); }
+.bar.appeal .bar-track i { background: var(--mint); }
+.bar.appeal .bar-name { color: var(--mint); }
 .bar b { font-size: 14px; text-align: right; }
 .bar small { grid-column: 2 / 4; font-size: 12px; color: var(--muted); margin-top: 2px; }
 .bar small:empty { display: none; }

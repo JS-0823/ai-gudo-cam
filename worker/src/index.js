@@ -27,14 +27,15 @@ const MOVES = ['ok', 'left', 'right', 'up', 'down', 'closer', 'back', 'lower', '
 const PT = { type: 'object', additionalProperties: false, required: ['x', 'y'], properties: { x: { type: 'integer' }, y: { type: 'integer' } } };
 const COACH_SCHEMA = {
   type: 'object', additionalProperties: false,
-  required: ['scene', 'pattern', 'pattern_reason', 'breakdown', 'distraction_note', 'has_subject', 'subject', 'target', 'zoom', 'move', 'headline', 'tip', 'exposure', 'edit'],
+  required: ['scene', 'pattern', 'pattern_reason', 'appeal', 'breakdown', 'distraction_note', 'has_subject', 'subject', 'target', 'zoom', 'move', 'headline', 'tip', 'exposure', 'edit'],
   properties: {
     scene: { type: 'string', description: '장면 이름, 10자 이내 (예: 해변 풍경, 카페 인물)' },
     pattern: { type: 'string', enum: PATTERN_ENUM, description: '이 장면에 가장 어울리는 구도' },
     pattern_reason: { type: 'string', description: '그 구도를 고른 이유, 40자 이내' },
+    appeal: ITEM('주제 매력 0-20: 사진작가가 굳이 찍을 만한 주인공·이야기·분위기가 있는가 (엄격하게). why 는 18자 이내'),
     breakdown: {
       type: 'object', additionalProperties: false, required: BREAKDOWN_KEYS,
-      description: '세부 채점 (CADB 기준, 각 항목 0-20점, 합계가 총점). why 는 근거 18자 이내',
+      description: '기술 채점 (CADB 기준, 각 항목 0-20점). why 는 근거 18자 이내',
       properties: Object.fromEntries(BREAKDOWN_KEYS.map(k => [k, ITEM(BREAKDOWN_DESC[k])])),
     },
     distraction_note: { type: 'string', description: '프레임 안 방해 요소(쓰레기통·기둥·머리 위 전선·잘린 사람 등) 한 줄 경고, 24자 이내. 없으면 빈 문자열' },
@@ -138,12 +139,20 @@ ${metricsText(m)}
 - 섀도 클리핑이 크면 보정 그림자를 양수로.
 - 평균 밝기 110~140 이 적정. 너무 낮으면 EV 양수(단, 하이라이트 클리핑이 있으면 0 이하).
 - R-B 지표가 +25 이상이면 따뜻함을 줄이고, -15 이하면 따뜻함을 올리세요.
-- 세부 채점 level 은 roll 값을 근거로 (0° 근처 20점).`;
+- 세부 채점 level 은 roll 값을 근거로 (0° 근처 20점).
+
+[채점 기준 — 냉정하게. 후하게 주면 사용자가 실력을 착각해요]
+- appeal(주제 매력): 바닥의 옷·짐·생활 잡동사니, 어수선한 방, 뚜렷한 주인공 없는 실내 구석은 0-6점.
+  평범하지만 깔끔한 일상 사물 7-11점, 분명한 주인공과 분위기 12-16점, 인상적인 빛·표정·순간 17-20점.
+- distraction: 바닥에 놓인 물건, 옷 더미, 비닐·박스, 전선, 쓰레기, 열린 서랍처럼 생활감이 보이면 크게 감점 (어수선하면 0-8점).
+- headroom·lighting 도 그냥 무난하면 10-13점, 정말 좋을 때만 16점 이상.
+- 총점은 앱이 계산해요: 기술 5항목 합 × (0.4 + 0.6 × appeal/20). 그러니 주제가 별로면 기술이 좋아도 총점이 낮아요.`;
 
 const reviewPrompt = (w, h, sceneMode) => `${COMMON}
 ${MODE_RULES[sceneMode]}
 이미지는 사용자가 아이폰으로 방금 찍은 사진(${w}x${h})입니다. 포트폴리오에 넣기 전에 평가해 주세요.
-점수는 냉정하게 매기되(보통 사진은 50-70점), 좋은 점을 먼저 인정하고 다음 촬영에 바로 쓸 수 있는 개선점을 주세요.`;
+점수는 냉정하게 매기되(보통 사진은 50-70점), 찍을 만한 주제가 없거나(바닥의 옷·짐, 어수선한 방 등) 생활 잡동사니가 많이 보이면 기술이 좋아도 40점 이하로 주세요.
+좋은 점을 먼저 인정하고 다음 촬영에 바로 쓸 수 있는 개선점을 주세요.`;
 
 export default {
   async fetch(request, env) {
@@ -252,6 +261,7 @@ function cleanMetrics(m) {
   return out.avgLuma === null ? null : out;
 }
 
+const scoreOf = (tech, appeal) => Math.round(tech * (0.4 + 0.6 * appeal / 20));
 // 세부 채점 합 = 총점, 실측값으로 AI 답을 한 번 더 바로잡기 (전문가 규칙)
 function applyMetrics(r, m) {
   const b = r.breakdown || {};
@@ -264,7 +274,11 @@ function applyMetrics(r, m) {
     b.level = { s, why: Math.abs(m.roll) <= 1.5 ? '수평이 반듯해요' : `${Math.abs(m.roll).toFixed(1)}° 기울었어요` };
   }
   r.breakdown = b;
-  r.score = BREAKDOWN_KEYS.reduce((a, k) => a + b[k].s, 0);
+  const ap = r.appeal || {};
+  r.appeal = { s: Math.round(Math.min(20, Math.max(0, Number(ap.s) || 0))), why: String(ap.why || '').slice(0, 40) };
+  // 총점 = 기술 합 × 주제 가중치 (주제가 별로면 기술이 좋아도 낮게: appeal 0 → ×0.4, 20 → ×1)
+  r.tech = BREAKDOWN_KEYS.reduce((a, k) => a + b[k].s, 0);
+  r.score = scoreOf(r.tech, r.appeal.s);
   r.distraction_note = String(r.distraction_note || '').slice(0, 60);
   // 하이라이트가 3% 넘게 날아갔는데 EV 를 안 내렸으면 → 클리핑 양에 맞춰 강제로 내리기 (야경 간판·하늘 보호)
   if (m && m.highlightClipPct > 3 && r.exposure.ev > -0.3) r.exposure.ev = -Math.min(1.5, 0.3 + m.highlightClipPct / 10);
