@@ -253,6 +253,7 @@ $('shutter').addEventListener('click', async () => {
   c.getContext('2d').drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, sw, sh);
   const stats = ai?.captureStats() || null;              // 성장 기록: 목표 구도 일치율 · 촬영 점수
   const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92));
+  c.width = c.height = 0;                                // iOS: 큰 캔버스 메모리 바로 돌려주기
   if (!blob) { toast('사진을 만들 수 없어요'); return; }
   const id = await addPhoto(blob, { guide: state.pattern, edit: ai?.lastEdit() || null, match: stats?.match ?? null, score: stats?.score ?? null });
   const photo = await getPhoto(id);
@@ -411,8 +412,27 @@ $('portfolio').addEventListener('click', async e => {
 });
 
 // ================= 공통 =================
-document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => { $(b.dataset.close).hidden = true; }));
-document.querySelectorAll('.sheet').forEach(s => s.addEventListener('click', e => { if (e.target === s) s.hidden = true; }));
+document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => { $(b.dataset.close).hidden = true; resumeVideo(); }));
+document.querySelectorAll('.sheet').forEach(s => s.addEventListener('click', e => { if (e.target === s) { s.hidden = true; resumeVideo(); } }));
+
+// 카메라 화면이 멈추지 않게: 시트를 닫으면 영상 다시 재생, 영상이 1초 넘게 멈춰 있으면 재생 → 그래도 안 되면 카메라 다시 켜기
+function resumeVideo() { if (state.stream && video.paused) video.play().catch(() => {}); }
+const sheetOpen = () => [...document.querySelectorAll('.sheet')].some(s => !s.hidden);
+let wd = { t: -1, since: 0, busy: false };
+setInterval(async () => {
+  if (document.hidden || $('camera-screen').hidden || !state.stream || sheetOpen() || wd.busy) { wd.since = 0; wd.t = -1; return; }
+  const dead = !state.stream.getVideoTracks().some(t => t.readyState === 'live');
+  if (!dead) {
+    if (video.currentTime !== wd.t) { wd.t = video.currentTime; wd.since = 0; return; }
+    wd.since ||= Date.now();
+    const stuck = Date.now() - wd.since;
+    if (stuck < 1000) return;
+    if (stuck < 2500) { video.play().catch(() => {}); return; }
+  }
+  wd.busy = true; wd.since = 0;
+  try { await startCamera(state.lensId); layout(); } catch (e) { console.warn(e); }
+  finally { wd.busy = false; wd.t = -1; }
+}, 500);
 
 let toastTimer;
 function toast(msg, ms = 2200) {
@@ -453,7 +473,7 @@ const ai = setupAI({
 });
 
 // 앱 버전 (⚙︎ 설정 아래에 보여요 — 아이폰에 새 버전이 들어왔는지 확인용)
-const APP_VERSION = 'v17';
+const APP_VERSION = 'v18';
 $('app-version').textContent = `앱 버전 ${APP_VERSION}`;
 
 // 서비스 워커: 새 버전이 설치되면 자동으로 한 번 새로고침해서 바로 반영

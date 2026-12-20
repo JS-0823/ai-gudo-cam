@@ -1,5 +1,5 @@
 // 앱 파일 캐시 (오프라인에서도 열림). 버전을 올리면 아이폰에 새 버전이 반영돼요.
-const CACHE = 'ai-gudo-cam-v17';
+const CACHE = 'ai-gudo-cam-v18';
 const SHELL = ['./', 'index.html', 'style.css', 'manifest.json', 'js/app.js', 'js/ai.js', 'js/patterns.js', 'js/store.js', 'js/track.js', 'js/edit.js', 'icons/icon.svg', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {

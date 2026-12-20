@@ -116,6 +116,11 @@ export class FilmEngine {
     gl.viewport(0, 0, w, h);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, src);
   }
+  release() {
+    const gl = this.gl;
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 1, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array(3));
+    this.canvas.width = this.canvas.height = 1;
+  }
   render(P) {
     const { gl, u } = this;
     gl.uniform2f(u('res'), this.canvas.width, this.canvas.height);
@@ -158,15 +163,19 @@ export async function renderBlob(blob, look, aiEdit) {
     if (exportEngine.ok) {
       const k = Math.min(1, exportEngine.max / Math.max(w, h));
       w = Math.round(w * k); h = Math.round(h * k);
-      exportEngine.setSource(k < 1 ? scaled(bmp, w, h) : bmp, w, h);
-      if (exportEngine.gl.drawingBufferWidth === w) {
-        exportEngine.render(P);
-        return await new Promise(r => exportEngine.canvas.toBlob(r, 'image/jpeg', 0.92));
-      }
+      const src = k < 1 ? scaled(bmp, w, h) : bmp;
+      exportEngine.setSource(src, w, h);
+      if (src !== bmp) src.width = src.height = 0;
+      try {
+        if (exportEngine.gl.drawingBufferWidth === w) {
+          exportEngine.render(P);
+          return await new Promise(r => exportEngine.canvas.toBlob(r, 'image/jpeg', 0.92));
+        }
+      } finally { exportEngine.release(); }      // iOS: 큰 GPU 메모리를 바로 돌려줘서 카메라 영상이 안 멈추게
     }
     const c = document.createElement('canvas');
     renderCPU(bmp, bmp.width, bmp.height, P, c);
-    return await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92));
+    try { return await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92)); } finally { c.width = c.height = 0; }
   } finally { bmp.close?.(); }
 }
 function scaled(src, w, h) {

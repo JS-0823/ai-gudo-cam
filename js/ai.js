@@ -236,6 +236,7 @@ export function setupAI({ video, toast, onPattern, zoomTo, getZoom, suggestWide,
       g.raf = requestAnimationFrame(tick);
       if (t - lastT < 66) return;
       lastT = t;
+      if (anySheetOpen() || document.hidden) return;   // 사진 보는 동안엔 추적 쉬기 (폰 부담 ↓)
       if (g.aimOn) {
         let pos = g.usePose && pose.lm ? pose.find(video) : null;
         drawCuts(pos ? pose.cuts(photoBounds()) : []);
