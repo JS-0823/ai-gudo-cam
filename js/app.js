@@ -1,4 +1,6 @@
-// AI 구도캠 — 1단계: 후면 카메라 + 삼분할 격자 + 수평계 + 촬영·저장
+// AI 구도캠 — 1단계: 후면 카메라 + 삼분할 격자 + 수평계 + 촬영·저장 / 2단계: AI 분석(js/ai.js)
+import { setupAI } from './ai.js';
+
 const $ = id => document.getElementById(id);
 const video = $('video'), viewfinder = $('viewfinder'), stage = $('stage');
 
@@ -186,5 +188,7 @@ export function toast(msg, ms = 2200) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('show'), ms);
 }
+
+setupAI({ video, toast });
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

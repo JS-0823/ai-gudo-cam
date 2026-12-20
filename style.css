@@ -63,7 +63,11 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
   padding: 18px 28px calc(env(safe-area-inset-bottom) + 18px); }
 .round { width: 54px; height: 54px; border-radius: 50%; background: var(--surface-2); overflow: hidden;
   display: grid; place-items: center; font-size: 13px; font-weight: 800; }
-.round.placeholder { background: none; }
+.round.ai { background: var(--surface-2); color: var(--mint); box-shadow: inset 0 0 0 1.5px var(--mint-dim);
+  display: flex; flex-direction: column; line-height: 1; gap: 2px; font-size: 16px; }
+.round.ai small { font-size: 10px; font-weight: 600; color: var(--muted); }
+.round.ai.busy { animation: pulse 1s ease-in-out infinite; }
+@keyframes pulse { 50% { box-shadow: inset 0 0 0 1.5px var(--mint), 0 0 18px var(--mint-dim); } }
 #thumb { width: 100%; height: 100%; object-fit: cover; }
 #thumb:not([src]) { display: none; }
 #shutter { width: 78px; height: 78px; border-radius: 50%; border: 4px solid var(--mint); padding: 5px; }
@@ -82,3 +86,30 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
   background: var(--surface-2); border: 1px solid var(--line); color: var(--text); padding: 10px 16px; border-radius: 12px;
   font-size: 14px; opacity: 0; transition: opacity .25s; pointer-events: none; z-index: 30; text-align: center; max-width: 86%; }
 #toast.show { opacity: 1; }
+
+/* 2단계: AI 분석 / 설정 */
+.sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.sheet-head h2 { margin: 0; font-size: 18px; }
+.close { width: 36px; height: 36px; border-radius: 50%; background: var(--surface-2); color: var(--muted); font-size: 15px; }
+.field { display: block; margin: 14px 0; }
+.field span { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+.field input { width: 100%; padding: 13px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg);
+  color: var(--text); font-size: 16px; /* 16px 미만이면 iOS가 확대함 */ }
+.field input:focus { outline: none; border-color: var(--mint); }
+.note { font-size: 13px; color: var(--muted); line-height: 1.55; }
+
+.ai-loading { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 34px 0; color: var(--muted); }
+.spinner { width: 34px; height: 34px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--mint); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.ai-error { padding: 24px 0; color: var(--danger); line-height: 1.6; text-align: center; }
+.ai-top { display: flex; gap: 14px; align-items: center; margin: 6px 0 4px; }
+.ai-top img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; }
+.ai-score { font-size: 38px; font-weight: 800; color: var(--mint); line-height: 1; }
+.ai-score small { font-size: 14px; color: var(--muted); font-weight: 600; margin-left: 2px; }
+.ai-scene { font-size: 13px; color: var(--muted); margin-top: 4px; }
+.ai-summary { font-size: 16px; font-weight: 700; line-height: 1.5; margin: 12px 0 4px; }
+.ai-sec { background: var(--surface-2); border-radius: 14px; padding: 13px 14px; margin-top: 10px; }
+.ai-sec h3 { margin: 0 0 6px; font-size: 14px; color: var(--mint); }
+.ai-sec p, .ai-sec li { margin: 0; font-size: 15px; line-height: 1.6; color: var(--text); }
+.ai-sec ol { margin: 0; padding-left: 20px; }
+.ai-sec li + li { margin-top: 4px; }

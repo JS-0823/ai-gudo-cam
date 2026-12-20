@@ -1,72 +1,108 @@
-# AI 구도캠 📸
+# AI 구도캠 📷
 
-카메라를 켜면 **AI가 장면을 인식**해서 **구도 가이드**와 **색감 보정**을 실시간으로 알려주는 나만의 카메라 웹앱(PWA)입니다.
-앱스토어 설치 없이 폰 브라우저에서 열고 **홈 화면에 추가**하면 일반 앱처럼 쓸 수 있어요.
+아이폰 Safari에서 **홈 화면에 추가**해서 쓰는 나만의 AI 구도 카메라(PWA)입니다.
 
-## 주요 기능
+- **1단계**: 후면 카메라 · 삼분할 격자 · 수평계 · 촬영/사진 앱에 저장
+- **2단계**: `AI 분석` 버튼 → 지금 화면을 AI(Claude)에게 보내 구도·색감 조언을 한국어로 표시.
+  Anthropic API 키는 **Cloudflare Worker의 Secret에만** 저장돼요 (폰·GitHub에는 없음).
 
-| 기능 | 설명 |
-|---|---|
-| 🧠 장면 자동 인식 | 인물 / 단체 / 음식 / 반려동물 / 사물 / 풍경 / 야경 (폰 안에서 TensorFlow.js로 동작, 무료) |
-| 📐 AI 구도 가이드 | 장면에 맞는 구도(3분할·황금비·중앙·대각선)를 자동 선택하고, 피사체 위치에서 목표 ◎ 까지 화살표와 "카메라를 왼쪽으로 살짝" 같은 안내 표시 |
-| 👤 인물 | 눈높이를 위쪽 3분할선에, 머리 잘림·너무 먼 거리 경고 |
-| 🏞️ 풍경 | 수평선을 자동으로 찾아 3분할선에 맞추도록 안내 |
-| 📏 수평계 | 폰 기울기 센서로 수평 표시 (맞으면 초록색) |
-| 🎨 색감 분석 | 노출, 역광, 색온도(푸른/노란 톤), 형광등 녹색끼, 채도, 대비 분석과 대표 색 팔레트 |
-| ✨ AI 추천 필터 | 장면과 색 분석 결과로 밝기·대비·채도·색온도를 자동 보정 (촬영본에도 적용) |
-| 💯 구도 점수 | 실시간 점수, 구도가 맞으면 셔터가 초록색으로 바뀌고 진동 |
-| 🤖 Claude 정밀 분석 (선택) | 하단 **AI** 버튼을 누르면 Claude가 화면을 보고 구도·색감 조언과 맞춤 보정값을 제시 (본인 API 키 필요) |
-| 🖼️ 갤러리 | 찍은 사진을 앱 안에 저장하고, 공유창으로 사진 앱에 저장 |
+```
+index.html, style.css     화면 (어두운 초록빛 검정 + 민트 그린)
+js/app.js                 1단계: 카메라, 격자, 수평계, 촬영·저장
+js/ai.js                  2단계: AI 분석 버튼, 설정, 결과 표시
+sw.js, manifest.json      홈 화면 앱(PWA), 오프라인 캐시
+worker/                   2단계: Cloudflare Worker (API 키 보관, Claude 호출)
+```
 
-## 폰에서 사용하는 방법 (GitHub Pages, 무료)
+---
 
-카메라는 **HTTPS**에서만 동작해서 GitHub Pages로 올리면 가장 간단해요.
+## 1단계 — 배포 (GitHub Pages)
 
 1. GitHub 저장소 → **Settings → Pages**
-2. **Source: Deploy from a branch** 선택 → 브랜치 선택(`main` 또는 이 작업 브랜치) → 폴더 `/ (root)` → Save
-3. 1~2분 뒤 `https://<아이디>.github.io/ai-gudo-cam/` 주소가 생겨요
-4. 폰에서 주소 열기 → **카메라 시작** → 권한 허용
-5. 홈 화면에 추가
-   - iPhone(Safari): 공유 버튼 → **홈 화면에 추가**
-   - Android(Chrome): 메뉴 ⋮ → **홈 화면에 추가 / 앱 설치**
+2. **Build and deployment → Source: Deploy from a branch**
+3. Branch: `claude/ai-camera-composition-app-h5b9vc` (또는 main에 합친 뒤 `main`), 폴더 `/ (root)` → **Save**
+4. 1~2분 뒤 주소: **https://js-0823.github.io/ai-gudo-cam/**
 
-> 처음 실행할 때 AI 모델(약 5MB)을 내려받아요. 그다음부터는 캐시돼서 빨라요.
+### 1단계 아이폰 테스트
 
-## 사용 팁
+1. 아이폰 **Safari**로 위 주소 열기 → **카메라 시작**
+   - "동작 및 방향 접근" 허용 → 수평계용
+   - "카메라 접근" 허용
+2. 홈 화면에 추가: 공유 버튼(□↑) → **홈 화면에 추가** → 추가
+3. 홈 화면의 **AI 구도캠** 아이콘으로 실행 (주소창 없이 전체 화면이면 성공)
+4. 확인 목록
+   - [ ] 후면 카메라 화면이 나온다
+   - [ ] 흰 삼분할 격자가 보이고, `격자 켜짐/꺼짐` 버튼으로 숨길 수 있다
+   - [ ] 폰을 좌우로 기울이면 가운데 선이 따라 돌고 각도가 바뀐다. **0~1°에서 민트색**으로 바뀐다
+   - [ ] 폰을 바닥과 평행하게 들면 수평계가 사라진다 (탑뷰)
+   - [ ] 셔터 → 미리보기 → **사진 앱에 저장** → 공유 시트에서 **이미지 저장** → 사진 앱에 들어 있다
+   - [ ] 다른 앱에 갔다 돌아와도 카메라가 다시 나온다
 
-- 왼쪽 위 버튼: 구도 가이드 전환 (AI 자동 → 3분할 → 황금비 → 중앙 → 대각선 → 끄기)
-- 노란 점(●)이 지금 피사체 위치, 노란 원(◎)이 목표 위치예요. 점을 원에 맞추면 초록색으로 바뀌어요.
-- 필터 바에서 **✨ AI 추천**을 누르면 장면에 맞게 색감을 자동으로 보정해요.
-- 설정 ⚙️: 진동, 피사체 박스 표시, 촬영할 때마다 사진 앱에 저장(공유창)
+문제가 생기면:
+- 수평계가 안 나옴: 설정 → Safari → 고급 → 웹 사이트 데이터에서 `js-0823.github.io` 삭제 → 다시 열어 "동작" 권한 허용
+- 카메라 권한이 매번 물어봄: 홈 화면 웹앱은 iOS가 가끔 다시 물어봐요(정상). 설정 → Safari → 카메라 → **허용**으로 바꾸면 줄어요
+- 새 버전이 안 보임: 앱을 완전히 종료(위로 쓸어 올림) 후 다시 실행
 
-## Claude 정밀 분석 (선택 기능)
+---
 
-기본 기능은 전부 폰 안에서 무료로 돌아가요. 더 자세한 사진가 수준의 조언을 받으려면:
+## 2단계 — AI 분석 서버 (Cloudflare Worker)
 
-1. 설정 ⚙️ → Anthropic API 키 입력 (https://platform.claude.com 에서 발급)
-2. 하단 **AI** 버튼 → 장면 평가, 구도/색감 조언, 지금 해볼 행동 3가지, **추천 보정 적용하기**
+`worker/` 폴더가 Worker 코드예요. Cloudflare가 GitHub에서 직접 빌드·배포해요.
 
-- API 키는 내 폰의 브라우저 저장소에만 보관되고, 사진은 분석을 위해 Anthropic API로만 전송돼요.
-- 사용량에 따라 요금이 나와요 (한 번에 이미지 1장 분량).
-- 개인용으로만 쓰세요. 이 앱을 다른 사람과 공유하면 키를 넣은 기기에서만 동작해요.
+### ① Worker 만들기 (GitHub 연결, 처음 한 번)
 
-## 로컬에서 실행 (개발용)
+1. https://dash.cloudflare.com → **Workers & Pages** → **Create application**
+2. **Import a repository** (또는 *Continue with GitHub*) → GitHub 로그인/권한 허용 → `ai-gudo-cam` 선택
+3. 설정
+   - Project name: **`ai-gudo-cam-api`** (wrangler.jsonc 의 name 과 같아야 해요)
+   - Build command: 비워두기
+   - Deploy command: `npx wrangler deploy`
+   - Advanced settings → **Root directory / Path: `worker`**
+   - 브랜치: `claude/ai-camera-composition-app-h5b9vc` (main에 합쳤다면 `main`)
+     — 처음 화면에 없으면 만든 뒤 **Settings → Build → Branch control**에서 바꾸기
+4. **Deploy** → 빌드가 끝나면 주소: `https://ai-gudo-cam-api.sinjisub99.workers.dev`
+
+### ② 비밀값(Secret) 넣기
+
+Worker → **Settings → Variables and Secrets → Add** → Type **Secret**
+
+| 이름 | 값 |
+|---|---|
+| `ANTHROPIC_API_KEY` | Anthropic API 키 (https://platform.claude.com → API Keys) |
+| `APP_TOKEN` | 내가 정하는 **앱 비밀번호** (길고 아무도 모르는 문자열, 예: 단어 4개 이상) |
+
+> `APP_TOKEN` 덕분에 Worker 주소를 누가 알아도 비밀번호 없이는 내 API 키를 쓸 수 없어요.
+> 또 Worker는 `https://js-0823.github.io` 에서 온 요청만 받아요 (`wrangler.jsonc` → `ALLOWED_ORIGINS`).
+
+### 2단계 아이폰 테스트
+
+1. Safari로 **https://ai-gudo-cam-api.sinjisub99.workers.dev/health** 열기
+   → `{"ok":true,"apiKey":true,"appToken":true}` 이면 서버 준비 완료
+2. 홈 화면의 **AI 구도캠** 실행 → 오른쪽 위 **⚙︎** → **앱 비밀번호**에 `APP_TOKEN` 입력
+   → **연결 확인** → "연결 성공! 비밀번호도 맞아요 ✅" → **저장**
+3. 확인 목록
+   - [ ] 아무 장면을 비추고 오른쪽 아래 **AI 분석** → 로딩 표시 후 점수 · 총평 · 구도 · 색감·빛 · 해볼 일 3가지가 한국어로 나온다
+   - [ ] 조언대로 폰을 움직이고 다시 **AI 분석** → 점수가 바뀐다
+   - [ ] 비밀번호를 틀리게 바꾸면 "앱 비밀번호가 틀렸어요"가 나온다 (확인 후 다시 고쳐두기)
+   - [ ] 비행기 모드에서 누르면 연결 오류 메시지가 나온다
+
+문제가 생기면:
+- `apiKey:false` / `appToken:false` → ②의 Secret 이름 철자 확인
+- "서버의 Anthropic API 키가 올바르지 않아요" → API 키 다시 복사해서 Secret 수정
+- 그 외 오류 → Worker → **Logs**(Observability)에서 원인 확인
+
+**요금**: 분석 1번에 이미지 1장 + 짧은 답변 분량의 Anthropic API 사용료가 나와요. Cloudflare Workers는 무료 플랜으로 충분해요.
+
+---
+
+## 로컬 개발 (선택)
 
 ```bash
-python3 -m http.server 8000
-# 브라우저에서 http://localhost:8000 (localhost는 HTTPS 없이도 카메라 허용)
-```
+# 앱
+python3 -m http.server 8000            # http://localhost:8000
 
-## 구조
-
-```
-index.html          화면 구성
-style.css           스타일
-js/app.js           카메라, 메인 루프, UI
-js/composition.js   장면 분류 + 구도 가이드 계산 + 오버레이
-js/color.js         노출/색온도/채도/팔레트/수평선 분석
-js/filters.js       필터 프리셋, AI 추천 보정, 촬영본 픽셀 처리
-js/claude.js        (선택) Claude 정밀 분석
-js/gallery.js       IndexedDB 사진 저장
-sw.js, manifest.json  PWA(홈 화면 앱, 오프라인 캐시)
+# Worker
+cd worker && npm install
+printf 'ANTHROPIC_API_KEY=...\nAPP_TOKEN=test\n' > .dev.vars   # git 에 올라가지 않음
+npx wrangler dev                       # http://localhost:8787 → 앱 설정에서 이 주소로 바꿔 테스트
 ```
