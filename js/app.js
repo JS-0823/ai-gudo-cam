@@ -15,25 +15,30 @@ const state = {
 };
 
 // ================= 시작 / 카메라 =================
-$('start-btn').addEventListener('click', async () => {
+// 한 번 카메라를 허용하면 다음부터는 시작 버튼 없이 바로 켜요 (iOS 가 권한을 기억하면 팝업도 안 떠요)
+async function boot(fromTap) {
   const hint = $('start-hint');
   hint.textContent = '';
-  const motionReq = requestMotion();          // iOS: 탭 이벤트 안에서 권한 요청
+  const motionReq = fromTap ? requestMotion(true) : Promise.resolve(listenMotion());
   try {
     await startCamera();
   } catch (e) {
     console.error(e);
+    if (!fromTap) return;                    // 자동 시작 실패 → 시작 화면 그대로
     hint.textContent = !window.isSecureContext ? 'HTTPS 주소에서만 카메라를 쓸 수 있어요.'
-      : e.name === 'NotAllowedError' ? '카메라 권한이 거부됐어요. 설정 > Safari > 카메라 에서 허용해 주세요.'
+      : e.name === 'NotAllowedError' ? '카메라 권한이 거부됐어요. 설정 > 앱 > Safari > 카메라 에서 허용해 주세요.'
       : `카메라를 켤 수 없어요 (${e.name})`;
     return;
   }
+  localStorage.setItem('cam-ok', '1');
   await motionReq;
   $('start-screen').hidden = true;
   $('camera-screen').hidden = false;
   layout();
   refreshThumb();
-});
+  if (!fromTap) setTimeout(() => { if (!state.motionOn && needsMotionPermission()) $('motion-btn').hidden = false; }, 1500);
+}
+$('start-btn').addEventListener('click', () => boot(true));
 
 async function startCamera() {
   state.stream?.getTracks().forEach(t => t.stop());
@@ -107,22 +112,34 @@ setPattern(state.pattern);
 $('pattern-tip').hidden = true;
 
 // ================= 수평계 =================
-async function requestMotion() {
+// iOS 는 동작 센서 권한을 버튼 탭에서만 물어볼 수 있어요. 자동 시작 때는 묻지 않고,
+// 센서가 안 들어오면 작은 "수평계" 버튼을 보여줘서 필요할 때만 허용하게 해요.
+const needsMotionPermission = () => typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function';
+async function requestMotion(quiet) {
   try {
-    if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
-      if (await DeviceMotionEvent.requestPermission() !== 'granted') { toast('수평계를 쓰려면 동작 센서 권한을 허용해 주세요'); return; }
+    if (needsMotionPermission() && await DeviceMotionEvent.requestPermission() !== 'granted') {
+      if (!quiet) toast('수평계를 쓰려면 동작 센서 권한을 허용해 주세요');
+      return;
     }
   } catch (e) { console.warn(e); return; }
+  listenMotion();
+}
+let motionListening = false;
+function listenMotion() {
+  if (motionListening) return;
+  motionListening = true;
   window.addEventListener('devicemotion', e => {
     const g = e.accelerationIncludingGravity;
     if (!g || g.x == null || g.y == null) return;
     state.motionOn = true;
+    $('motion-btn').hidden = true;
     state.flat = Math.abs(g.z) > 8.5;                         // 바닥과 평행(탑뷰)
     const ang = Math.atan2(g.x, g.y) * 180 / Math.PI;         // 화면 평면에서 중력 방향
     const dev = ang - Math.round(ang / 90) * 90;              // 가장 가까운 90° 기준 편차
     state.tilt += (dev - state.tilt) * 0.25;
   });
 }
+$('motion-btn').addEventListener('click', () => requestMotion(false));
 (function renderLevel() {
   const el = $('level');
   el.hidden = !state.motionOn || state.flat;
@@ -285,3 +302,6 @@ function toast(msg, ms = 2200) {
 setupAI({ video, toast, onPattern: id => setPattern(id, true) });
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+// 한 번 허용했으면 시작 버튼 없이 바로 카메라 켜기 (모든 준비가 끝난 뒤 실행)
+if (localStorage.getItem('cam-ok') === '1') boot(false);
