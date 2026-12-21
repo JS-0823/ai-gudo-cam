@@ -13,6 +13,9 @@ const PHONE = {
 const obj = w => { const c = (w || '주인공').charCodeAt((w || '주인공').length - 1); return (w || '주인공') + (c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? '을' : '를'); };
 const BREAKDOWN = [['level', '수평'], ['headroom', '여백'], ['placement', '배치'], ['lighting', '빛'], ['distraction', '깔끔함']];
 export const EDIT_KEYS = [['exposure', '노출'], ['highlights', '하이라이트'], ['shadows', '그림자'], ['contrast', '대비'], ['saturation', '채도'], ['warmth', '따뜻함']];
+// 라이브 코치: 비용·배터리를 지키는 한도 (Haiku 1회 약 1원)
+const LIVE = { minGap: 4500, fallback: 15000, maxCalls: 40, maxMs: 3 * 60_000, stableMs: 600 };
+const STEP_ICON = { place: '◎', zoom: '⊕', step: '👣', angle: '↕', hide: '⊘', level: '⟷', light: '☀', wait: '⏳', shoot: '✓' };
 const MOVE_GLYPH = { ok: '✓', left: '←', right: '→', up: '↑', down: '↓', closer: '+', back: '−', lower: '⤓', higher: '⤒' };
 
 const $ = id => document.getElementById(id);
@@ -158,12 +161,13 @@ export function setupAI({ video, toast, onPattern, zoomTo, getZoom, suggestWide,
   checkCredit();
   setupSettings(toast, () => {});
 
-  async function analyze() {
+  async function analyze(opts = {}) {
     if (g.busy || !video.videoWidth) return;
-    if (!cfg.token) { toast('먼저 ⚙︎ 설정에서 앱 비밀번호를 넣어 주세요'); $('settings-btn').click(); return; }
+    if (!cfg.token) { toast('먼저 ⚙︎ 설정에서 앱 비밀번호를 넣어 주세요'); $('settings-btn').click(); setLive(false); return; }
+    const quiet = opts.live && g.last;             // 라이브 중엔 지금 안내를 그대로 두고 조용히 다시 보기
     g.busy = true;
-    vf.classList.add('reading'); aiBtn.classList.add('busy');
-    setAdvice('', '장면을 읽고 있어요', '잠깐만 폰을 멈춰 주세요', true);
+    aiBtn.classList.add('busy'); liveBtn.classList.add('busy');
+    if (!quiet) { vf.classList.add('reading'); setAdvice('', '장면을 읽고 있어요', '잠깐만 폰을 멈춰 주세요', true); }
     g.ctrl = new AbortController();
     const timeout = setTimeout(() => g.ctrl.abort(), 30_000);
     try {
@@ -173,10 +177,16 @@ export function setupAI({ video, toast, onPattern, zoomTo, getZoom, suggestWide,
       const metrics = { ...measure(frame.canvas), pitch: p?.pitch ?? null, roll: p?.roll ?? null };
       const zi = getZoom();
       const zoomBase = zi.supported ? zi.cur : 1;    // AI 가 본 화면의 배율 (디지털 확대는 잘라내기 전 전체 화면을 봐요)
-      const r = await callWorker('coach', frame, g.ctrl.signal, { metrics });
+      const prevR = g.last;
+      const prev = opts.live && prevR ? { score: g.shown ?? prevR.score, ago: Math.round((Date.now() - prevR.at) / 1000), steps: (prevR.steps || []).map(x => x.say) } : null;
+      const r = await callWorker('coach', frame, g.ctrl.signal, prev ? { metrics, prev } : { metrics });
       r.metrics = metrics;
+      r.at = Date.now();
       g.last = { ...r, thumb: frame.dataUrl };
       g.zoomBase = zoomBase;
+      if (opts.live) { live.ref = sample(); live.lastAt = Date.now(); live.calls++; paintLive(); }
+      // 점수가 올랐으면 바로 알려주기
+      if (prevR && opts.live && r.score - (g.shown ?? prevR.score) >= 3) { haptic(20); toast(`+${r.score - (g.shown ?? prevR.score)}점! 좋아졌어요`, 1400); }
       show(r, frame);
     } catch (e) {
       if (e.name === 'AbortError') setAdvice('!', '응답이 늦어요', 'AI 구도를 다시 눌러 주세요', false, true);
@@ -187,10 +197,60 @@ export function setupAI({ video, toast, onPattern, zoomTo, getZoom, suggestWide,
     } finally {
       clearTimeout(timeout);
       g.busy = false;
-      vf.classList.remove('reading'); aiBtn.classList.remove('busy');
+      vf.classList.remove('reading'); aiBtn.classList.remove('busy'); liveBtn.classList.remove('busy');
+      if (opts.live) live.lastAt = Date.now();
     }
   }
-  aiBtn.addEventListener('click', analyze);
+  aiBtn.addEventListener('click', () => analyze());
+
+  // ----- 라이브 코치 -----
+  // 장면이 충분히 바뀌었거나(걸어서 옮김·줌) 안내한 행동을 해냈고 폰이 잠깐 멈춰 있으면 → 다시 분석해서 다음 행동
+  const liveBtn = $('live-btn');
+  const live = { on: false, calls: 0, startedAt: 0, lastAt: 0, ref: null, prev: null, stillSince: 0, timer: 0 };
+  const sc = document.createElement('canvas'); sc.width = 24; sc.height = 18;
+  const scx = sc.getContext('2d', { willReadFrequently: true });
+  function sample() {
+    if (!video.videoWidth) return null;
+    scx.drawImage(video, 0, 0, 24, 18);
+    const d = scx.getImageData(0, 0, 24, 18).data, out = new Float32Array(24 * 18);
+    for (let i = 0; i < out.length; i++) out[i] = (d[i * 4] * 299 + d[i * 4 + 1] * 587 + d[i * 4 + 2] * 114) / 255000;
+    return out;
+  }
+  const diff = (a, b) => { if (!a || !b) return 1; let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length; };
+  function paintLive() {
+    liveBtn.classList.toggle('on', live.on);
+    liveBtn.setAttribute('aria-pressed', live.on);
+    $('live-n').textContent = live.on && live.calls ? ` ${live.calls}` : '';
+  }
+  function setLive(on) {
+    if (on === live.on) return;
+    live.on = on;
+    clearInterval(live.timer);
+    if (on) {
+      if (!cfg.token) { live.on = false; toast('먼저 ⚙︎ 설정에서 앱 비밀번호를 넣어 주세요'); $('settings-btn').click(); return; }
+      Object.assign(live, { calls: 0, startedAt: Date.now(), lastAt: 0, ref: null, prev: null, stillSince: 0 });
+      toast('라이브 코치 ON · 따라 움직이면 다음 행동을 알려줘요', 1500);
+      live.timer = setInterval(liveTick, 400);
+      if (!g.busy) analyze({ live: true });
+    } else toast(live.calls ? `라이브 코치 OFF · ${live.calls}번 분석했어요` : '라이브 코치 OFF', 1600);
+    paintLive();
+  }
+  liveBtn.addEventListener('click', () => setLive(!live.on));
+  function liveTick() {
+    if (!live.on || g.busy || document.hidden || anySheetOpen()) { live.stillSince = 0; return; }
+    const now = Date.now();
+    if (live.calls >= LIVE.maxCalls || now - live.startedAt > LIVE.maxMs) {
+      setLive(false); toast('라이브 코치를 잠시 쉬어요 (배터리·크레딧 보호). LIVE 를 다시 누르면 이어서 해요', 3200); return;
+    }
+    const s = sample(); if (!s) return;
+    const moving = diff(s, live.prev) > 0.02;
+    live.prev = s;
+    if (moving) { live.stillSince = 0; return; }
+    live.stillSince ||= now;
+    if (now - live.stillSince < LIVE.stableMs || now - live.lastAt < LIVE.minGap) return;
+    const changed = diff(s, live.ref) > 0.07;
+    if (changed || g.stepDone || now - live.lastAt > LIVE.fallback) { g.stepDone = false; analyze({ live: true }); }
+  }
 
   // ----- 결과 그리기 -----
   function show(r, frame) {
@@ -205,6 +265,8 @@ export function setupAI({ video, toast, onPattern, zoomTo, getZoom, suggestWide,
     } else expo.hidden = true;
     stopGuide();
     g.dx = g.dy = 0;
+    drawHides(r.hide);
+    renderSteps(r);
     const patchOk = r.has_subject && tracker.start(frame.canvas, frame.width, frame.height, r.subject.x, r.subject.y);
     // 인물 모드: 얼굴·몸통 랜드마크로 추적 (모델이 아직이면 준비되는 대로 바꿔 타기)
     g.usePose = r.has_subject && sceneMode() === 'portrait';
@@ -219,11 +281,12 @@ export function setupAI({ video, toast, onPattern, zoomTo, getZoom, suggestWide,
   function safeBounds(pad = 8) {
     const fr = $('frame').getBoundingClientRect(), v = vf.getBoundingClientRect();
     let bottom = v.bottom - pad;
+    const top = Math.max(v.top + pad, $('livebar').getBoundingClientRect().bottom + 4);   // 위쪽 LIVE 띠도 피해서
     if (!advice.hidden) bottom = Math.min(bottom, advice.getBoundingClientRect().top - pad);
     const dz = getZoom().dz || 1, un = t => 0.5 + (t - 0.5) / dz;     // 디지털 확대 중이면 그만큼 안쪽
     return {
       x0: un((v.left + pad - fr.left) / fr.width), x1: un((v.right - pad - fr.left) / fr.width),
-      y0: un((v.top + pad - fr.top) / fr.height), y1: un((bottom - fr.top) / fr.height),
+      y0: un((top - fr.top) / fr.height), y1: un((bottom - fr.top) / fr.height),
     };
   }
   // 찍히는 사진의 가장자리 (디지털 확대면 가운데를 잘라 저장)
@@ -244,10 +307,76 @@ export function setupAI({ video, toast, onPattern, zoomTo, getZoom, suggestWide,
         updateAim(r, pos);
       }
       drawZoom(r.zoom, g.dx, g.dy);
+      moveHides(g.dx, g.dy);
+      updateSteps(r);
     };
     g.raf = requestAnimationFrame(tick);
   }
   function stopGuide() { cancelAnimationFrame(g.raf); g.raf = 0; stopAim(); }
+
+  // ----- 방해 요소 표시: "이거 안 보이게" 빨간 점선 박스 (주인공이 움직인 만큼 같이 이동) -----
+  const hidesEl = $('hides');
+  function drawHides(list = []) {
+    hidesEl.innerHTML = list.map(b => `<div class="hide-box" data-x="${b.x}" data-y="${b.y}" data-w="${b.w}" data-h="${b.h}" style="left:${b.x * 100}%;top:${b.y * 100}%;width:${b.w * 100}%;height:${b.h * 100}%"><span>${esc(b.label || '방해물')} 빼기</span></div>`).join('');
+  }
+  function moveHides(dx, dy) {
+    if (!hidesEl.children.length) return;
+    const zi = getZoom(), s = zi.supported ? zi.cur / g.zoomBase : 1, sb = safeBounds();
+    for (const el of hidesEl.children) {
+      const x = 0.5 + (Number(el.dataset.x) + dx - 0.5) * s, y = 0.5 + (Number(el.dataset.y) + dy - 0.5) * s;
+      el.style.left = `${x * 100}%`; el.style.top = `${y * 100}%`;
+      el.style.width = `${Number(el.dataset.w) * s * 100}%`; el.style.height = `${Number(el.dataset.h) * s * 100}%`;
+      const w = Number(el.dataset.w) * s;      // 이름표가 화면 밖으로 잘리지 않게 왼쪽/오른쪽 맞춤
+      el.classList.toggle('lr', x + w / 2 > sb.x1 - 0.12); el.classList.toggle('ll', x + w / 2 < sb.x0 + 0.12);
+      el.classList.toggle('lb', y < sb.y0 + 0.05);
+    }
+  }
+
+  // ----- 점수 올리기 단계: "62점 → 최대 78점" + 할 일 목록 (해낸 건 체크, 지금 점수는 실시간) -----
+  function renderSteps(r) {
+    const list = r.steps || [];
+    $('st-pot').textContent = r.potential > r.score ? `→${r.potential}` : '';
+    $('steps').hidden = !list.length;
+    g.done = new Set(); g.shown = null; g.curStep = -1;
+  }
+  function stepIsDone(st) {
+    if (st.kind === 'place') return g.aimOn ? aim.classList.contains('ok') || g.perfect : false;
+    if (st.kind === 'zoom') { const z = g.last?.zoom; return z?.action === 'in' && getZoom().cur >= zoomTarget(z) - 0.1; }
+    if (st.kind === 'level') { const roll = getPose()?.roll; return roll != null && Math.abs(roll) < 1; }
+    return false;
+  }
+  function updateSteps(r) {
+    const list = r.steps || [];
+    list.forEach((st, i) => {
+      const done = stepIsDone(st);
+      if (done && !g.done.has(i)) { g.done.add(i); g.stepDone = true; haptic(15); }
+      else if (!done && g.done.has(i) && st.kind !== 'zoom') g.done.delete(i);
+    });
+    // 지금 할 일 하나만 한 줄로 (나머지는 띠를 누르면 자세히)
+    const ci = list.findIndex((_, i) => !g.done.has(i));
+    if (ci !== g.curStep) {
+      g.curStep = ci;
+      const st = list[ci];
+      $('st-now').textContent = st ? `${STEP_ICON[st.kind] || '•'} ${st.say}` : '✓ 다 했어요 · 지금 찍으세요';
+      $('st-gain').textContent = st?.gain ? `+${st.gain}` : '';
+      $('st-count').textContent = list.length > 1 ? `${Math.min(list.length, (ci < 0 ? list.length : ci + 1))}/${list.length}` : '';
+      $('steps').classList.toggle('alldone', ci < 0);
+      if (g.curStep >= 0 && g.done.size) { const el = $('steps'); el.classList.remove('next'); void el.offsetWidth; el.classList.add('next'); }
+    }
+    // 실시간 점수: 배치·수평은 지금 실측, 해낸 줌 단계는 그만큼 더하기 (최대 점수는 넘지 않게)
+    const cs = captureStats();
+    let sc2 = cs?.score ?? r.score;
+    (r.steps || []).forEach((st, i) => { if (st.kind === 'zoom' && g.done.has(i)) sc2 += st.gain; });
+    sc2 = Math.min(r.potential ?? 100, sc2);
+    if (sc2 !== g.shown) {
+      const up = g.shown != null && sc2 > g.shown;
+      g.shown = sc2;
+      $('st-score').textContent = sc2;
+      $('adv-score-n').textContent = sc2;
+      $('adv-ring').style.setProperty('--p', Math.max(0, Math.min(100, sc2)));
+      if (up) { const el = $('st-score'); el.classList.remove('up'); void el.offsetWidth; el.classList.add('up'); }
+    }
+  }
 
   // 관절 잘림 위험 (목 · 손목 · 무릎이 사진 가장자리에 걸리면) — 얇은 경고 점선
   function drawCuts(list) {
@@ -374,6 +503,7 @@ export function setupAI({ video, toast, onPattern, zoomTo, getZoom, suggestWide,
     advice.classList.toggle('has-score', Boolean(g.last) && !loading && !error);
     advice.hidden = false;
   }
+  $('steps').addEventListener('click', () => { if (g.last) { renderDetail(g.last); $('ai-sheet').hidden = false; } });
   advice.addEventListener('click', () => {
     if (!g.last) { analyze(); return; }
     renderDetail(g.last);
@@ -383,6 +513,7 @@ export function setupAI({ video, toast, onPattern, zoomTo, getZoom, suggestWide,
   $('ai-clear').addEventListener('click', () => { $('ai-sheet').hidden = true; clearGuides(); });
   function clearGuides() {
     g.ctrl?.abort(); stopGuide(); g.last = null; zf.hidden = true; expo.hidden = true; advice.hidden = true; suggestWide(false);
+    setLive(false); drawHides([]); $('steps').hidden = true;
   }
 
   expo.addEventListener('click', () => {
@@ -416,6 +547,7 @@ export function setupAI({ video, toast, onPattern, zoomTo, getZoom, suggestWide,
         ${r.metrics ? `<div><dt>실측</dt><dd class="measured">밝기 ${r.metrics.avgLuma} · 날아감 ${r.metrics.highlightClipPct}% · 뭉개짐 ${r.metrics.shadowClipPct}% · 색온도 ${r.metrics.estimatedWarmth > 0 ? '+' : ''}${r.metrics.estimatedWarmth}${r.metrics.roll != null ? ` · 기울기 ${r.metrics.roll}°` : ''}</dd></div>` : ''}
         <div><dt>노출</dt><dd><b>${r.exposure.ev > 0 ? '+' : r.exposure.ev < 0 ? '−' : '±'}${Math.abs(r.exposure.ev).toFixed(1)} EV</b> ${esc(r.exposure.say)}</dd></div>
         <div><dt>조언</dt><dd><b>${esc(r.headline)}</b> ${esc(r.tip)}</dd></div>
+        ${r.steps?.length ? `<div><dt>올리기</dt><dd>${r.steps.map(st => `${STEP_ICON[st.kind] || '•'} ${esc(st.say)}${st.gain ? ` <b>+${st.gain}</b>` : ''}`).join('<br />')}${r.potential > r.score ? `<br /><small class="note">다 하면 최대 ${r.potential}점</small>` : ''}</dd></div>` : ''}
         <div><dt>보정</dt><dd><b>${esc(r.edit.style)}</b>
           <div class="recipe">${EDIT_KEYS.map(([k, n]) => `<span><small>${n}</small><b>${r.edit[k] > 0 ? '+' : ''}${r.edit[k]}</b></span>`).join('')}</div>
           <small class="note">찍은 사진 미리보기에서 "AI 추천" 색감을 누르면 이 값으로 바로 보정돼요. 사진 앱 편집에서 같은 이름으로 맞춰도 돼요.</small></dd></div>

@@ -27,7 +27,7 @@ const MOVES = ['ok', 'left', 'right', 'up', 'down', 'closer', 'back', 'lower', '
 const PT = { type: 'object', additionalProperties: false, required: ['x', 'y'], properties: { x: { type: 'integer' }, y: { type: 'integer' } } };
 const COACH_SCHEMA = {
   type: 'object', additionalProperties: false,
-  required: ['scene', 'pattern', 'pattern_reason', 'appeal', 'breakdown', 'distraction_note', 'has_subject', 'subject', 'target', 'zoom', 'move', 'headline', 'tip', 'exposure', 'edit'],
+  required: ['scene', 'pattern', 'pattern_reason', 'appeal', 'breakdown', 'distraction_note', 'hide', 'steps', 'has_subject', 'subject', 'target', 'zoom', 'move', 'headline', 'tip', 'exposure', 'edit'],
   properties: {
     scene: { type: 'string', description: '장면 이름, 10자 이내 (예: 해변 풍경, 카페 인물)' },
     pattern: { type: 'string', enum: PATTERN_ENUM, description: '이 장면에 가장 어울리는 구도' },
@@ -39,6 +39,23 @@ const COACH_SCHEMA = {
       properties: Object.fromEntries(BREAKDOWN_KEYS.map(k => [k, ITEM(BREAKDOWN_DESC[k])])),
     },
     distraction_note: { type: 'string', description: '프레임 안 방해 요소(쓰레기통·기둥·머리 위 전선·잘린 사람 등) 한 줄 경고, 24자 이내. 없으면 빈 문자열' },
+    hide: {
+      type: 'array', maxItems: 2,
+      description: '점수를 깎는 방해 요소(쓰레기통·전선·잘린 사람·옷 더미 등)의 위치. 화면에서 빼야 할 것만, 없으면 빈 배열. 이미지 픽셀 박스',
+      items: { type: 'object', additionalProperties: false, required: ['label', 'x', 'y', 'w', 'h'],
+        properties: { label: { type: 'string', description: '8자 이내 (예: 쓰레기통)' }, x: { type: 'integer' }, y: { type: 'integer' }, w: { type: 'integer' }, h: { type: 'integer' } } },
+    },
+    steps: {
+      type: 'array', maxItems: 3,
+      description: '지금 점수를 올리는 행동을 효과 큰 순서로 1-3개. 실제로 할 수 있는 몸·폰 동작만',
+      items: { type: 'object', additionalProperties: false, required: ['kind', 'say', 'gain'],
+        properties: {
+          kind: { type: 'string', enum: ['place', 'zoom', 'step', 'angle', 'hide', 'level', 'light', 'wait', 'shoot'],
+            description: 'place=주인공을 노란 원으로, zoom=확대/넓게, step=몸을 옮기기(왼쪽으로 한 걸음 등), angle=낮게/높게/각도, hide=방해물 빼기·치우기, level=수평, light=빛 방향, wait=사람 지나가길 기다리기, shoot=이미 좋음' },
+          say: { type: 'string', description: '바로 따라 할 짧은 행동, 18자 이내 (예: 왼쪽으로 한 걸음, 1.5배 확대해 전선 빼기)' },
+          gain: { type: 'integer', description: '이 행동으로 오를 총점 추정 (0-30, 정직하게)' },
+        } },
+    },
     has_subject: { type: 'boolean', description: '자리를 옮겨야 할 뚜렷한 주인공(사람, 사물, 건물, 해 등)이 있으면 true' },
     subject: {
       type: 'object', additionalProperties: false, required: ['label', 'x', 'y'],
@@ -120,7 +137,14 @@ function metricsText(m) {
 색온도 지표(R-B 평균) ${m.estimatedWarmth} (양수=따뜻, 음수=차가움), 다이내믹 레인지(밝기 1~99% 폭) ${m.dynamicRange}/255, ${pose}.`;
 }
 
-const coachPrompt = (w, h, sceneMode, m) => `${COMMON}
+// 라이브 코치: 직전 안내를 알려줘서 "다음 단계" 만 이어서 말하게
+function prevText(p) {
+  if (!p) return '';
+  return `\n[직전 분석] ${p.ago}초 전 점수 ${p.score}점, 안내했던 행동: ${p.steps.join(' / ') || '없음'}.
+사용자가 그 안내를 따라 화면을 바꿨을 수 있어요. 이미 해결된 행동은 빼고, 남은 것·새로 생긴 것만 steps 로 주세요. 좋아졌으면 headline 에서 짧게 칭찬해도 돼요.`;
+}
+
+const coachPrompt = (w, h, sceneMode, m, prev) => `${COMMON}
 이미지는 사용자가 아이폰 카메라로 지금 보고 있는 미리보기 화면(${w}x${h} 픽셀)이며, 아직 촬영 전입니다.
 당신은 촬영 현장 옆에 서 있는 사진작가처럼 네 가지를 동시에 안내합니다.
 1) 구도: 장면에 가장 어울리는 구도 하나.
@@ -128,6 +152,9 @@ const coachPrompt = (w, h, sceneMode, m) => `${COMMON}
 3) 줌: 불필요한 배경이 많으면 in 과 담아야 할 영역, 주인공이나 풍경이 잘리면 out, 아니면 keep.
 4) 조언: headline 은 지금 가장 효과 큰 행동 하나, tip 은 빛·색감 조언 하나.
 5) 노출: 찍기 전에 맞출 EV 값. 6) 보정: 찍은 뒤 사진 앱 편집값(과하지 않게, 보통 ±40 이내).
+7) 점수 올리기: steps 에 점수를 가장 많이 올릴 행동 순서대로(예: "오른쪽으로 한 걸음 가서 기둥 빼기", "1.5배 확대해 쓰레기통 안 보이게", "무릎 굽혀 낮게"). gain 은 그 행동으로 오를 총점.
+   방해 요소는 hide 박스로 표시하고, 줌 in 영역을 정할 땐 그 박스가 틀 밖으로 나가게 잡으세요. 확대로 못 빼면 몸을 옮기는 step 으로.
+   이미 충분히 좋으면 steps 는 [{kind:"shoot", say:"지금 찍으세요", gain:0}].
 폰 방향 주의: 폰을 왼쪽으로 돌리면 화면 속 주인공은 오른쪽으로 움직여요. 모든 글은 짧고 쉬운 존댓말로.
 
 ${MODE_RULES[sceneMode]}
@@ -146,7 +173,7 @@ ${metricsText(m)}
   평범하지만 깔끔한 일상 사물 7-11점, 분명한 주인공과 분위기 12-16점, 인상적인 빛·표정·순간 17-20점.
 - distraction: 바닥에 놓인 물건, 옷 더미, 비닐·박스, 전선, 쓰레기, 열린 서랍처럼 생활감이 보이면 크게 감점 (어수선하면 0-8점).
 - headroom·lighting 도 그냥 무난하면 10-13점, 정말 좋을 때만 16점 이상.
-- 총점은 앱이 계산해요: 기술 5항목 합 × (0.4 + 0.6 × appeal/20). 그러니 주제가 별로면 기술이 좋아도 총점이 낮아요.`;
+- 총점은 앱이 계산해요: 기술 5항목 합 × (0.4 + 0.6 × appeal/20). 그러니 주제가 별로면 기술이 좋아도 총점이 낮아요.${prevText(prev)}`;
 
 const reviewPrompt = (w, h, sceneMode) => `${COMMON}
 ${MODE_RULES[sceneMode]}
@@ -189,6 +216,7 @@ export default {
     const mode = body.mode === 'review' ? 'review' : 'coach';
     const sceneMode = SCENE_MODES.includes(body.scene_mode) ? body.scene_mode : 'auto';
     const metrics = cleanMetrics(body.metrics);
+    const prev = cleanPrev(body.prev);
     const w = Math.round(Number(body.width)), h = Math.round(Number(body.height));
     if (typeof image !== 'string' || image.length < 100 || image.length > MAX_IMAGE_CHARS || !/^[A-Za-z0-9+/=]+$/.test(image)) {
       return json({ error: '이미지가 없거나 너무 커요.' }, 400);
@@ -211,7 +239,7 @@ export default {
           role: 'user',
           content: [
             { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image } },
-            { type: 'text', text: mode === 'review' ? reviewPrompt(w, h, sceneMode) : coachPrompt(w, h, sceneMode, metrics) },
+            { type: 'text', text: mode === 'review' ? reviewPrompt(w, h, sceneMode) : coachPrompt(w, h, sceneMode, metrics, prev) },
           ],
         }],
       });
@@ -249,6 +277,15 @@ function costUsd(u = {}) {
   return Number(((input * 0.10 + (u.output_tokens || 0) * 0.50) / 1e6).toFixed(6));
 }
 
+// 라이브 코치의 직전 분석 요약 (짧은 글자만)
+function cleanPrev(p) {
+  if (!p || typeof p !== 'object') return null;
+  const score = Math.round(Math.min(100, Math.max(0, Number(p.score) || 0)));
+  const ago = Math.round(Math.min(600, Math.max(0, Number(p.ago) || 0)));
+  const steps = (Array.isArray(p.steps) ? p.steps : []).slice(0, 3).map(t => String(t).replace(/[\r\n`]/g, ' ').slice(0, 30));
+  return { score, ago, steps };
+}
+
 // 앱이 보낸 실측값 검증 (숫자만, 범위 밖은 자르기)
 function cleanMetrics(m) {
   if (!m || typeof m !== 'object') return null;
@@ -284,6 +321,8 @@ function applyMetrics(r, m) {
   if (m && m.highlightClipPct > 3 && r.exposure.ev > -0.3) r.exposure.ev = -Math.min(1.5, 0.3 + m.highlightClipPct / 10);
   if (m && m.highlightClipPct > 1 && r.edit.highlights > 0) r.edit.highlights = -Math.abs(r.edit.highlights);
   r.exposure.ev = Math.round(Math.min(2, Math.max(-2, r.exposure.ev)) * 10) / 10;
+  // 안내대로 다 하면 오를 수 있는 점수 (정직하게 100 을 넘지 않게)
+  r.potential = Math.min(100, r.score + (r.steps || []).reduce((a, st) => a + st.gain, 0));
 }
 
 // 픽셀 좌표 → 0~1 비율 (앱 화면 크기와 무관하게)
@@ -298,6 +337,15 @@ function normalizePoints(r, w, h) {
   const e = r.edit || {}, k = v => Math.round(Math.min(100, Math.max(-100, Number(v) || 0)));
   r.edit = { exposure: k(e.exposure), highlights: k(e.highlights), shadows: k(e.shadows), contrast: k(e.contrast),
     saturation: k(e.saturation), warmth: k(e.warmth), style: String(e.style || '') };
+  r.hide = (Array.isArray(r.hide) ? r.hide : []).slice(0, 2).map(b => {
+    const x = c(b.x / w), y = c(b.y / h);
+    return { label: String(b.label || '').slice(0, 12), x, y, w: Math.min(1 - x, c(b.w / w)), h: Math.min(1 - y, c(b.h / h)) };
+  }).filter(b => b.w > 0.02 && b.h > 0.02);
+  const KINDS = ['place', 'zoom', 'step', 'angle', 'hide', 'level', 'light', 'wait', 'shoot'];
+  r.steps = (Array.isArray(r.steps) ? r.steps : []).slice(0, 3).map(st => ({
+    kind: KINDS.includes(st.kind) ? st.kind : 'step', say: String(st.say || '').slice(0, 30),
+    gain: Math.round(Math.min(30, Math.max(0, Number(st.gain) || 0))),
+  })).filter(st => st.say);
   const zx = c(z.x / w), zy = c(z.y / h);
   const zw = Math.min(1 - zx, c(z.w / w)), zh = Math.min(1 - zy, c(z.h / h));
   // 화면의 85% 이상을 담으면 사실상 확대할 필요 없음

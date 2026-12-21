@@ -592,3 +592,40 @@ button:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; 
 .dial.cur .ring { background: rgba(255,255,255,.16); }
 .dial.cur small { color: var(--text); }
 .dial.on .ring { background: var(--accent); color: var(--accent-ink); box-shadow: none; }
+
+/* ===== 라이브 코치 ===== */
+#live-btn { position: absolute; left: 10px; top: 10px; z-index: 4; display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px 0 9px;
+  border-radius: 15px; background: rgba(28, 28, 30, .85); color: rgba(255, 255, 255, .82); font-size: 11.5px; font-weight: 700; letter-spacing: .1em; }
+#live-btn i { width: 7px; height: 7px; border-radius: 50%; background: rgba(255, 255, 255, .35); }
+#live-btn small { font-size: 11px; font-weight: 600; letter-spacing: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
+#live-btn.on { color: var(--accent); box-shadow: inset 0 0 0 1.25px var(--accent-ring); }
+#live-btn.on i { background: var(--accent); animation: livedot 1.6s ease-in-out infinite; }
+#live-btn.busy i { animation-duration: .5s; }
+@keyframes livedot { 50% { opacity: .25; } }
+#livebar { position: absolute; left: 10px; right: 10px; top: 10px; z-index: 4; display: flex; gap: 6px; pointer-events: none; }
+#livebar > * { pointer-events: auto; }
+#live-btn { position: static; flex: none; }
+#steps { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 11px; border-radius: 15px;
+  background: rgba(20, 20, 22, .82); color: var(--text); white-space: nowrap; }
+#steps[hidden] { display: none; }
+#st-score { font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+#st-score.up { animation: scoreup .6s var(--spring); color: var(--accent); }
+@keyframes scoreup { 30% { transform: scale(1.3); } }
+#st-pot { font-size: 11.5px; font-weight: 600; color: var(--accent); font-variant-numeric: tabular-nums; margin-left: -4px; }
+#st-now { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 13px; font-weight: 600; padding-left: 7px; border-left: 1px solid var(--hair); }
+#st-gain { font-style: normal; font-size: 12px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+#st-count { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+#steps.alldone #st-now { color: var(--go); }
+#steps.next { animation: stepnext .5s var(--ease); }
+@keyframes stepnext { 0% { box-shadow: inset 0 0 0 1.5px var(--go); } 100% { box-shadow: inset 0 0 0 1.5px transparent; } }
+#viewfinder:has(#steps:not([hidden])) #expo { top: 46px; }
+/* 방해 요소 박스 */
+#hides { position: absolute; inset: 0; pointer-events: none; }
+.hide-box { position: absolute; transform-origin: center; border: calc(2px / var(--dz, 1)) dashed var(--danger); border-radius: 6px;
+  background: rgba(255, 122, 122, .10); box-shadow: 0 0 0 1px rgba(0, 0, 0, .35); transition: left .08s linear, top .08s linear; }
+.hide-box span { position: absolute; left: 50%; top: 0; transform: translate(-50%, -115%) scale(calc(1 / var(--dz, 1))); white-space: nowrap;
+  padding: 2px 7px; border-radius: 6px; background: var(--danger); color: #1a0606; font-size: 11px; font-weight: 700; }
+.hide-box.lr span { left: auto; right: 0; transform: translate(0, -115%) scale(calc(1 / var(--dz, 1))); transform-origin: right bottom; }
+.hide-box.ll span { left: 0; transform: translate(0, -115%) scale(calc(1 / var(--dz, 1))); transform-origin: left bottom; }
+.hide-box.lb span { top: 4px; transform: translate(-50%, 0) scale(calc(1 / var(--dz, 1))); }
+.hide-box.lb.lr span, .hide-box.lb.ll span { transform: translate(0, 0) scale(calc(1 / var(--dz, 1))); }

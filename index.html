@@ -49,6 +49,7 @@
         <svg id="grid" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
         <!-- #overlay: 디지털 확대 때 영상과 함께 커지는 층 (구도선은 화면 기준이라 밖에 둠) -->
         <div id="overlay">
+          <div id="hides" aria-hidden="true"></div>
           <div id="zoomframe" hidden><i></i><i></i><i></i><i></i><button id="zoom-tag"></button></div>
           <div id="aim" hidden aria-hidden="true">
             <svg viewBox="0 0 100 100" preserveAspectRatio="none"><g id="aim-cuts"></g><line id="aim-line-bg" /><line id="aim-line" /></svg>
@@ -64,6 +65,13 @@
           <div id="level-ref"></div>
           <div id="level-line"></div>
           <span id="level-text">0°</span>
+        </div>
+        <!-- 라이브 코치: 켜 두면 장면이 바뀌거나 안내를 따라 하면 AI 가 다시 보고 다음 행동을 알려줘요 -->
+        <div id="livebar">
+          <button id="live-btn" aria-pressed="false" aria-label="라이브 코치"><i></i>LIVE<small id="live-n"></small></button>
+          <button id="steps" hidden aria-live="polite" aria-label="점수 올리기 단계 자세히">
+            <b id="st-score">--</b><small id="st-pot"></small><span id="st-now"></span><em id="st-gain"></em><small id="st-count"></small>
+          </button>
         </div>
         <button id="expo" hidden aria-label="추천 노출 적용">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>
