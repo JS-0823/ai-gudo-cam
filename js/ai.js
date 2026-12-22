@@ -184,11 +184,13 @@ export function setupAI({ video, toast, onPattern, zoomTo, getZoom, suggestWide,
       r.at = Date.now();
       g.last = { ...r, thumb: frame.dataUrl };
       g.zoomBase = zoomBase;
-      if (opts.live) { live.ref = sample(); live.lastAt = Date.now(); live.calls++; paintLive(); }
+      if (opts.live) { live.ref = sample(); live.lastAt = Date.now(); live.calls++; live.fails = 0; paintLive(); }
       // 점수가 올랐으면 바로 알려주기
       if (prevR && opts.live && r.score - (g.shown ?? prevR.score) >= 3) { haptic(20); toast(`+${r.score - (g.shown ?? prevR.score)}점! 좋아졌어요`, 1400); }
       show(r, frame);
     } catch (e) {
+      // 라이브 중 연달아 실패하면 크레딧·배터리 낭비 없게 자동으로 끄기
+      if (opts.live && ++live.fails >= 2) { setLive(false); toast('AI 연결 문제로 라이브 코치를 껐어요', 2500); }
       if (e.name === 'AbortError') setAdvice('!', '응답이 늦어요', 'AI 구도를 다시 눌러 주세요', false, true);
       else {
         setAdvice('!', e.message.length > 22 ? 'AI 연결에 문제가 있어요' : e.message, e.message.length > 22 ? e.message : '', false, true);
@@ -228,7 +230,7 @@ export function setupAI({ video, toast, onPattern, zoomTo, getZoom, suggestWide,
     clearInterval(live.timer);
     if (on) {
       if (!cfg.token) { live.on = false; toast('먼저 ⚙︎ 설정에서 앱 비밀번호를 넣어 주세요'); $('settings-btn').click(); return; }
-      Object.assign(live, { calls: 0, startedAt: Date.now(), lastAt: 0, ref: null, prev: null, stillSince: 0 });
+      Object.assign(live, { calls: 0, fails: 0, startedAt: Date.now(), lastAt: 0, ref: null, prev: null, stillSince: 0 });
       toast('라이브 코치 ON · 따라 움직이면 다음 행동을 알려줘요', 1500);
       live.timer = setInterval(liveTick, 400);
       if (!g.busy) analyze({ live: true });

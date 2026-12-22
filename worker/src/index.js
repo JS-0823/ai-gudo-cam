@@ -40,13 +40,13 @@ const COACH_SCHEMA = {
     },
     distraction_note: { type: 'string', description: '프레임 안 방해 요소(쓰레기통·기둥·머리 위 전선·잘린 사람 등) 한 줄 경고, 24자 이내. 없으면 빈 문자열' },
     hide: {
-      type: 'array', maxItems: 2,
-      description: '점수를 깎는 방해 요소(쓰레기통·전선·잘린 사람·옷 더미 등)의 위치. 화면에서 빼야 할 것만, 없으면 빈 배열. 이미지 픽셀 박스',
+      type: 'array',
+      description: '점수를 깎는 방해 요소(쓰레기통·전선·잘린 사람·옷 더미 등)의 위치, 최대 2개. 화면에서 빼야 할 것만, 없으면 빈 배열. 이미지 픽셀 박스',
       items: { type: 'object', additionalProperties: false, required: ['label', 'x', 'y', 'w', 'h'],
         properties: { label: { type: 'string', description: '8자 이내 (예: 쓰레기통)' }, x: { type: 'integer' }, y: { type: 'integer' }, w: { type: 'integer' }, h: { type: 'integer' } } },
     },
     steps: {
-      type: 'array', maxItems: 3,
+      type: 'array',
       description: '지금 점수를 올리는 행동을 효과 큰 순서로 1-3개. 실제로 할 수 있는 몸·폰 동작만',
       items: { type: 'object', additionalProperties: false, required: ['kind', 'say', 'gain'],
         properties: {
